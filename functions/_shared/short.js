@@ -1,0 +1,222 @@
+// Shared helpers for short tracking links + volume stats (Cloudflare Pages Functions).
+// Records are kept in the ERRLOG KV:
+//   t:<id>          → { track, created, done?, usd? }   (90 days; metadata: swapMeta summary, for the admin list)
+//   stats:total     → { count, usd, src: {source: {count, usd}}, pairs: {"ETH>LTC": n}, since }
+//   stats:d:<day>   → same structure, daily (400 days)
+// No IP addresses or personal data are stored; the stored swap details are already public on-chain.
+
+const B62 = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'
+// New links are 24 characters; old 16-character links keep working
+export const ID_RE = /^(?:[0-9A-Za-z]{16}|[0-9A-Za-z]{24})$/
+export const TTL = 90 * 86400
+
+export const jres = (status, body, extra = {}) =>
+  new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store', ...extra } })
+
+// Decode tracking data and validate the basic fields (same format as decodeTrack on the client)
+export function parseTrack(str) {
+  if (typeof str !== 'string' || str.length < 20 || str.length > 2500 || !/^[A-Za-z0-9_-]+$/.test(str)) return null
+  try {
+    const b64 = str.replace(/-/g, '+').replace(/_/g, '/')
+    const bin = atob(b64 + '==='.slice((b64.length + 3) % 4))
+    const o = JSON.parse(new TextDecoder().decode(Uint8Array.from(bin, (c) => c.charCodeAt(0))))
+    const okStr = (v, n) => typeof v === 'string' && v.length > 0 && v.length <= n
+    if (o.v !== 1 || !okStr(o.a, 200) || !okStr(o.d, 200) || !o.f?.id || !o.t?.id) return null
+    if (!['thorchain', 'near', 'relay', 'maya', 'chainflip', 'houdini', 'bob', 'layerswap'].includes(o.s || 'thorchain')) return null
+    return o
+  } catch { return null }
+}
+
+// The same swap always gets the same short code (source + deposit address → SHA-256 → 24 characters).
+// len=16: legacy format (to find an older record already opened for that swap)
+export async function idFor(o, len = 24) {
+  const h = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`${o.s || 'thorchain'}:${o.a}:${o.i || ''}`)))
+  let n = 0n
+  for (const b of h.slice(0, len === 16 ? 12 : 18)) n = (n << 8n) | BigInt(b)
+  let s = ''
+  for (let i = 0; i < len; i++) { s += B62[Number(n % 62n)]; n /= 62n }
+  return s
+}
+
+// Simple per-IP per-minute limit (each Cloudflare server keeps its own counter)
+const hits = new Map()
+export function limited(request, max) {
+  const ip = request.headers.get('cf-connecting-ip') || 'unknown', now = Date.now()
+  let h = hits.get(ip)
+  if (!h || now - h.t > 60_000) { h = { t: now, n: 0 }; hits.set(ip, h) }
+  h.n++
+  if (hits.size > 5000) for (const [k, v] of hits) if (now - v.t > 60_000) hits.delete(k)
+  return h.n > max
+}
+
+async function getJson(urls, headers = {}) {
+  for (const u of urls) {
+    try {
+      const r = await fetch(u, { headers: { accept: 'application/json', ...headers } })
+      if (r.ok) return await r.json()
+      if (r.status < 500 && r.status !== 429) return null
+    } catch { /* try the next one */ }
+  }
+  return null
+}
+
+function oneClickAuth(key) {
+  const k = (key || '').trim()
+  if (!k) return {}
+  return /^eyJ[\w-]*\.[\w-]+\.[\w-]+$/.test(k) ? { Authorization: `Bearer ${k}` } : { 'X-API-Key': k }
+}
+
+// Verifies with the source itself that the swap really completed. { ok, usd } or null.
+// created: when the record was created on the server. A swap that happened before that doesn't count, so someone else's old
+// swap can't be added to Merit's volume later with a made-up tracking record (the record is opened before the deposit; 15 min clock margin).
+// Input USD value of a Relay request: legacy format in metadata, current format (2026-12-03) in route.actual|quoted
+const relayUsd = (r) => Number(r?.data?.metadata?.currencyIn?.amountUsd || r?.data?.route?.actual?.origin?.inputCurrency?.amountUsd || r?.data?.route?.quoted?.origin?.inputCurrency?.amountUsd) || 0
+const ts = (v) => (typeof v === 'number' ? v : Date.parse(v || '')) || 0
+// Input (deposit) and output (payout) transaction ids: shown on the tracking page. Values in the wrong format are ignored.
+const okTx = (v) => (typeof v === 'string' && /^(0x)?[0-9A-Za-z]{20,100}$/.test(v) ? v : undefined)
+const txs = (i, o) => { const a = okTx(i), b = okTx(o); return a || b ? { ...(a ? { in: a } : {}), ...(b ? { out: b } : {}) } : undefined }
+export async function verifyDone(o, env, created = 0) {
+  const s = o.s || 'thorchain', floor = created ? created - 15 * 60_000 : 0, since = Math.max(Number(o.c) || 0, floor)
+  const fresh = (t) => !floor || !t || t >= floor
+  if (s === 'near') {
+    if (o.k === 'limit' && o.i) {
+      const j = await getJson([`https://1click.chaindefuser.com/v0/orders/${encodeURIComponent(o.i)}`], oneClickAuth(env.NEAR_INTENTS_JWT))
+      const a = j?.data?.attributes
+      return a?.fillStatus === 'FILLED' ? { ok: true, usd: 0, ref: `nearlimit:${o.i}` } : null
+    }
+    const q = new URLSearchParams({ depositAddress: o.a })
+    if (o.m) q.set('depositMemo', o.m)
+    const j = await getJson([`https://1click.chaindefuser.com/v0/status?${q}`], oneClickAuth(env.NEAR_INTENTS_JWT))
+    // Not counted if the quote wasn't opened by Merit (different referral) or finished before the record
+    const ref = j?.quoteResponse?.quoteRequest?.referral
+    if (ref != null && ref !== 'merit') return null
+    if (!fresh(ts(j?.updatedAt))) return null
+    const sd = j?.swapDetails || {}
+    return j?.status === 'SUCCESS' ? { ok: true, usd: Number(sd.amountInUsd) || 0, ref: `near:${o.a}:${o.m || ''}`, tx: txs(sd.originChainTxHashes?.[0]?.hash, sd.destinationChainTxHashes?.[0]?.hash), at: ts(j.updatedAt) } : null
+  }
+  // Any token (Relay swap with a wallet): no deposit address, queried by the Relay request id
+  // In Relay's transaction record the hash field is "txHash" (legacy format "hash")
+  const rtx = (t) => t?.txHash || t?.hash
+  if (s === 'relay' && o.k === 'token') {
+    if (!/^0x[0-9a-fA-F]{64}$/.test(o.i || '')) return null
+    const rk = (env.RELAY_API_KEY || '').trim()
+    const j = await getJson([`https://api.relay.link/requests/v3?id=${o.i}`], { 'user-agent': 'meritswap.com (+https://meritswap.com)', ...(rk ? { 'x-api-key': rk } : {}) })
+    // Security: only the record with the requested id counts
+    const r = (j?.requests || []).find((x) => String(x.id).toLowerCase() === o.i.toLowerCase())
+    if (!r || !fresh(ts(r.createdAt))) return null
+    if (r.referrer && r.referrer !== 'meritswap.com') return null
+    return r.status === 'success' ? { ok: true, usd: relayUsd(r), ref: `relay:${r.id || o.i}`, tx: txs(rtx(r.data?.inTxs?.[0]), rtx(r.data?.outTxs?.[0])), at: ts(r.updatedAt) } : null
+  }
+  if (s === 'relay') {
+    // Relay rejects keyless requests from Cloudflare: the key is added as in the proxy
+    const rk = (env.RELAY_API_KEY || '').trim()
+    const j = await getJson([`https://api.relay.link/requests/v3?depositAddress=${encodeURIComponent(o.a)}`], { 'user-agent': 'meritswap.com (+https://meritswap.com)', ...(rk ? { 'x-api-key': rk } : {}) })
+    // Security: if Relay ignores the filter, someone else's swap must not count as this swap
+    const r = (j?.requests || []).find((x) => !x.depositAddress || String(x.depositAddress).toLowerCase() === String(o.a).toLowerCase())
+    if (!fresh(ts(r?.createdAt))) return null
+    return r?.status === 'success' ? { ok: true, usd: relayUsd(r), ref: `relay:${r.id || o.a}`, tx: txs(rtx(r.data?.inTxs?.[0]), rtx(r.data?.outTxs?.[0])), at: ts(r.updatedAt) } : null
+  }
+  if (s === 'thorchain' || s === 'maya') {
+    const bases = s === 'maya' ? ['https://midgard.mayachain.info/v2/'] : ['https://gateway.liquify.com/chain/thorchain_midgard/v2/', 'https://midgard.thorchain.network/v2/']
+    const j = await getJson(bases.map((b) => `${b}actions?address=${encodeURIComponent(o.d)}&type=swap&limit=10`))
+    const a = (j?.actions || []).find((x) => x.status === 'success' && Number(x.date) / 1e6 >= since - 60_000 &&
+      x.in?.some((i) => i.coins?.some((c) => c.asset === o.f.id)))
+    if (!a) return null
+    const usd = Number(a.metadata?.swap?.inPriceUSD) * Number(a.in?.[0]?.coins?.[0]?.amount || 0) / 1e8
+    const tx = a.in?.[0]?.txID
+    const pay = a.out?.find((x) => !x.affiliate && x.txID && !/^0+$/.test(x.txID))
+    // Delivery time: swap block time + number of blocks until the payout was seen × ~6 s
+    const hIn = Number(a.height), hOut = Number(pay?.height)
+    const at = pay && hOut >= hIn ? Math.round(Number(a.date) / 1e6 + (hOut - hIn) * 6000) : 0
+    return { ok: true, usd: Number.isFinite(usd) ? usd : 0, ref: tx ? `${s}:${tx}` : undefined, tx: txs(tx, pay?.txID), at }
+  }
+  if (s === 'houdini' && o.i) {
+    const key = (env.HOUDINI_API_KEY || '').trim(), secret = (env.HOUDINI_API_SECRET || '').trim()
+    if (!key || !secret) return null
+    const j = await getJson([`https://api-partner.houdiniswap.com/v2/orders/${encodeURIComponent(o.i)}`], { authorization: `${key}:${secret}` })
+    return j?.displayStatus === 'SWAP_COMPLETED' ? { ok: true, usd: Number(j.inAmountUsd) || 0, ref: `houdini:${o.i}`, tx: txs(j.inTxHash || j.depositTxHash, j.outTxHash || j.payoutTxHash) } : null
+  }
+  if (s === 'bob' && o.i) {
+    const k = (env.BOB_API_KEY || '').trim()
+    const j = await getJson([`https://gateway-api-mainnet.gobob.xyz/v4/get-order/${encodeURIComponent(o.i)}`], { 'user-agent': 'meritswap.com (+https://meritswap.com)', ...(k ? { authorization: `Bearer ${k}` } : {}) })
+    const got = (j?.status?.success?.received_tokens || j?.status?.success?.receivedTokens || [])[0]
+    return j?.status?.success ? { ok: true, usd: Number(j.srcInfo?.usd) || 0, ref: `bob:${o.i}`, tx: txs(j.srcInfo?.txHash, got?.txHash) } : null
+  }
+  if (s === 'layerswap' && /^[0-9a-f-]{36}$/i.test(o.i || '')) {
+    const k = (env.LAYERSWAP_API_KEY || '').trim()
+    if (!k) return null
+    const j = await getJson([`https://api.layerswap.io/api/v2/swaps/${o.i}?exclude_deposit_actions=true`], { 'X-LS-APIKEY': k })
+    const sw = j?.data?.swap
+    if (sw?.status !== 'completed') return null
+    const inp = (sw.transactions || []).find((t) => t.type === 'input'), out = (sw.transactions || []).find((t) => t.type === 'output')
+    return { ok: true, usd: Number(inp?.amount_in_usd) || 0, ref: `layerswap:${o.i}`, tx: txs(inp?.transaction_hash, out?.transaction_hash), at: ts(out?.timestamp) }
+  }
+  return null // chainflip: not counted if it can't be verified
+}
+
+function bump(st, o, usd) {
+  st = st || { count: 0, usd: 0, src: {}, pairs: {}, since: Date.now() }
+  const s = o.s || 'thorchain', pair = `${o.f.symbol || o.f.id}>${o.t.symbol || o.t.id}`.slice(0, 40)
+  st.count++; st.usd += usd
+  st.src[s] = { count: (st.src[s]?.count || 0) + 1, usd: (st.src[s]?.usd || 0) + usd }
+  st.pairs[pair] = (st.pairs[pair] || 0) + 1
+  return st
+}
+
+// Small summary of the record for the admin list (KV metadata, max 1 KB): no need to read every record one by one when listing
+export function swapMeta(o, extra = {}) {
+  const cut = (v, n) => (v == null ? undefined : String(v).slice(0, n))
+  return {
+    s: o.s || 'thorchain', k: o.k || undefined,
+    f: cut(o.f?.symbol || o.f?.id, 16), fc: cut(o.f?.chain, 8), t: cut(o.t?.symbol || o.t?.id, 16), tc: cut(o.t?.chain, 8),
+    n: cut(o.n, 32), o: cut(o.o, 32), u: Number(o.u) || 0, e: Number(o.e) || 0, d: cut(o.d, 100), w: o.w ? 1 : undefined, ...extra,
+  }
+}
+
+// Swap completed: mark the record (once) and add it to the volume.
+// ref: unique on-chain id (input transaction, order no.). A second tracking record tied to the same real swap
+// is marked as a "duplicate" and not counted in volume (so the list and stats don't get inflated).
+// at: the real delivery time reported by the route (0 if none). live: completion was seen on the tracking page as it happened.
+// Duration (created → delivery) is stored only if reliable: the route's time if it has one; otherwise, if seen live and plausible
+// (≤ 3 hours), the current time; otherwise left empty. Without this, a swap noticed late would look like it took hours.
+export const LATE_MS = 3 * 3600e3
+export function deliveredAt(created, at, live, now = Date.now()) {
+  if (at && (!created || at >= created - 15 * 60_000) && at <= now + 5 * 60_000) return { t: Math.min(at, now), real: true }
+  if (live && created && now - created <= LATE_MS) return { t: now, real: false }
+  return null
+}
+export async function markDone(kv, key, rec, o, usd, ref, tx, at = 0, live = false) {
+  const done = Date.now()
+  const del = deliveredAt(rec.created, at, live, done)
+  const rk = ref ? `c:${String(ref).slice(0, 200)}` : null
+  const owner = rk ? await kv.get(rk) : null
+  const dup = !!(owner && owner !== key)
+  await kv.put(key, JSON.stringify({ ...rec, done, usd, ...(del ? { at: del.t } : {}), ...(tx ? { tx } : {}), ...(dup ? { dup: owner.slice(2) } : {}) }), { expirationTtl: TTL, metadata: swapMeta(o, { created: rec.created, done, usd, ...(del ? { at: del.t } : {}), ...(dup ? { dup: 1 } : {}) }) })
+  if (dup) return false
+  if (owner === key) return true // this record was already counted
+  if (rk && !owner) await kv.put(rk, key, { expirationTtl: 400 * 86400 })
+  await addStats(kv, o, usd)
+  await addPublic(kv, o, usd, rec.created, done, del).catch(() => {})
+  return true
+}
+
+// Public "recent swaps" list (/transactions): no addresses, transaction ids or IPs. Only route, pair, approximate amount, duration.
+export async function addPublic(kv, o, usd, created, done, del) {
+  const list = (await kv.get('pub:recent', 'json')) || []
+  const cut = (v, n) => String(v || '').slice(0, n)
+  list.unshift({
+    t: done, s: o.s || 'thorchain',
+    f: cut(o.f?.symbol || o.f?.id, 16), fc: cut(o.f?.chain, 8), to: cut(o.t?.symbol || o.t?.id, 16), tc: cut(o.t?.chain, 8),
+    usd: Math.round(Number(usd) || 0), secs: created && del ? Math.max(0, Math.round((del.t - created) / 1000)) : null, ...(del?.real ? { a: 1 } : {}),
+  })
+  await kv.put('pub:recent', JSON.stringify(list.slice(0, 60)))
+}
+
+export async function addStats(kv, o, usd) {
+  const day = new Date().toISOString().slice(0, 10)
+  const [tot, d] = await Promise.all([kv.get('stats:total', 'json'), kv.get(`stats:d:${day}`, 'json')])
+  await Promise.all([
+    kv.put('stats:total', JSON.stringify(bump(tot, o, usd))),
+    kv.put(`stats:d:${day}`, JSON.stringify(bump(d, o, usd)), { expirationTtl: 400 * 86400 }),
+  ])
+}

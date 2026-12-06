@@ -1,0 +1,136 @@
+import { CONFIG } from "../config";
+
+// Chainflip: wallet-free "deposit channel" swaps. The official SDK is loaded on first use (so it doesn't slow down page load).
+// Mainnet is selected explicitly: the SDK defaults to testnet.
+let sdkPromise = null;
+
+// Some SDK sub-packages use Node's Buffer; it's missing in the browser, so we add it before loading
+async function ensureBuffer() {
+  if (!globalThis.Buffer) {
+    const { Buffer } = await import("buffer");
+    globalThis.Buffer = Buffer;
+  }
+}
+function sdk() {
+  if (!sdkPromise) {
+    sdkPromise = ensureBuffer().then(() => import("@chainflip/sdk/swap")).then(({ SwapSDK }) => new SwapSDK({
+      network: "mainnet",
+      backendUrl: CONFIG.CF_BACKEND,
+      rpcUrl: new URL(CONFIG.CF_RPC, window.location.origin).toString(),
+    })).catch((e) => { sdkPromise = null; throw e; });
+  }
+  return sdkPromise;
+}
+
+// THORChain chain code -> Chainflip chain name
+const CHAIN = { BTC: "Bitcoin", ETH: "Ethereum", SOL: "Solana", TRON: "Tron", BSC: "Bsc", ARB: "Arbitrum" };
+
+let assetsPromise = null;
+export function cfAssets() {
+  if (!assetsPromise) assetsPromise = sdk().then((s) => s.getAssets()).catch((e) => { assetsPromise = null; throw e; });
+  return assetsPromise;
+}
+
+// Same chain + same symbol + (for tokens) same contract address; otherwise no match
+function match(list, a) {
+  const chain = CHAIN[a.chain];
+  if (!chain) return null;
+  return list.find((x) => x.chain === chain && x.symbol.toUpperCase() === a.symbol.toUpperCase() &&
+    (a.address ? (x.contractAddress || "").toLowerCase() === a.address.toLowerCase() : !x.contractAddress)) || null;
+}
+
+// THORChain asset ids supported by Chainflip (to show them as wallet-free payable in the picker)
+export async function cfSupportedIds(assets) {
+  const list = await cfAssets();
+  return new Set(assets.filter((a) => match(list, a)).map((a) => a.id));
+}
+
+// "1.5" -> 1500000000n (decimals = 9)
+const toBase = (amount, dec) => {
+  const [i, f = ""] = String(amount).split(".");
+  return BigInt(i || "0") * 10n ** BigInt(dec) + BigInt((f + "0".repeat(dec)).slice(0, dec) || "0");
+};
+const fromBase = (v, dec) => Number(BigInt(v)) / 10 ** dec;
+// The UI works in 1e8 units like THORChain
+const to1e8 = (v, dec) => String((BigInt(v) * 10n ** 8n) / 10n ** BigInt(dec));
+
+// Converts a quote to the common format the UI uses
+export async function cfQuote({ from, to, amount }) {
+  const list = await cfAssets();
+  const fa = match(list, from), ta = match(list, to);
+  if (!fa || !ta) { const e = new Error("Pair not supported on Chainflip"); e.unsupported = true; throw e; }
+  const base = toBase(amount, fa.decimals);
+  if (base < BigInt(fa.minimumSwapAmount)) {
+    return { source: "chainflip", belowMinOnly: true, recommended_min_amount_in: to1e8(fa.minimumSwapAmount, fa.decimals) };
+  }
+  if (fa.maximumSwapAmount && base > BigInt(fa.maximumSwapAmount)) throw new Error(`Chainflip maximum is ${fromBase(fa.maximumSwapAmount, fa.decimals)} ${fa.symbol}`);
+  const s = await sdk();
+  const res = await s.getQuoteV2({ srcChain: fa.chain, srcAsset: fa.symbol, destChain: ta.chain, destAsset: ta.symbol, amount: base.toString() });
+  // Of the quotes that can be opened with a deposit channel, the one with the highest output
+  const usable = (res.quotes || []).filter((q) => !q.isVaultSwap && !q.isOnChain && !q.ccmParams);
+  const best = usable.sort((a, b) => (BigInt(b.egressAmount) > BigInt(a.egressAmount) ? 1 : -1))[0];
+  if (!best) throw new Error("No Chainflip route for this pair right now");
+  return {
+    source: "chainflip",
+    raw: best, srcDecimals: fa.decimals,
+    expected_amount_out: to1e8(best.egressAmount, ta.decimals),
+    fees: null, // fees are included in the rate; they come in different assets so they aren't summed into one line
+    total_swap_seconds: best.estimatedDurationSeconds,
+    recommended_min_amount_in: to1e8(fa.minimumSwapAmount, fa.decimals),
+    lowLiquidity: !!best.lowLiquidityWarning,
+    dca: best.type === "DCA",
+  };
+}
+
+// Opens a deposit channel: the user sends to this address and Chainflip does the rest.
+// If the price falls below the minimum or time runs out, the funds are refunded to refundAddress.
+export async function cfOpenChannel({ quote, destAddress, refundAddress, slippageBps }) {
+  const s = await sdk();
+  const r = await s.requestDepositAddressV2({
+    quote: quote.raw,
+    destAddress,
+    fillOrKillParams: {
+      refundAddress,
+      slippageTolerancePercent: slippageBps / 100,
+      retryDurationMinutes: quote.raw.recommendedRetryDurationMinutes || 10,
+    },
+  });
+  // Security: was the channel opened for our recipient address?
+  if (!r?.depositAddress) throw new Error("Chainflip didn't return a deposit address. Try again.");
+  // Fail closed: a channel without a recipient in the answer can't be checked, so it isn't used.
+  if (!r.destAddress || String(r.destAddress).toLowerCase() !== String(destAddress).toLowerCase()) throw new Error("Security check failed: the channel's recipient doesn't match yours. Nothing was sent.");
+  const { toDataURL } = await import("qrcode");
+  const qr = await toDataURL(r.depositAddress, { margin: 1, width: 240 });
+  const now = Date.now();
+  const chExpiry = Number(r.estimatedDepositChannelExpiryTime) || now + 30 * 60_000;
+  return {
+    source: "chainflip",
+    id: r.depositChannelId,
+    address: r.depositAddress,
+    amount: String(fromBase(quote.raw.depositAmount, quote.srcDecimals)),
+    qr,
+    // Price protection is fixed at opening; waiting too long gets a refund. Shown to the user for at most 30 min.
+    expiresAt: Math.min(chExpiry, now + 30 * 60_000),
+    createdAt: now,
+  };
+}
+
+// Status: converted to the { status, type, in, out } format the UI expects; null if no deposit
+export async function cfStatus(id) {
+  const s = await sdk();
+  const st = await s.getStatusV2({ id });
+  if (!st || st.state === "WAITING") return null;
+  // Success if completed and the output was sent (even with a partial refund); refund if no output and a refund exists
+  const finished = st.state === "COMPLETED" || st.state === "FAILED";
+  const success = finished && !!st.swapEgress && st.state === "COMPLETED";
+  const refund = finished && !success;
+  return {
+    status: success ? "success" : refund ? "refund" : "pending",
+    type: refund ? "refund" : "swap",
+    in: [{ txID: st.deposit?.txRef || "" }],
+    out: [{ txID: st.swapEgress?.txRef || st.refundEgress?.txRef || "" }],
+    explorer: `https://scan.chainflip.io/swaps/${st.swapId}`,
+  };
+}
+
+export const cfChannelUrl = (id) => `https://scan.chainflip.io/channels/${id}`;

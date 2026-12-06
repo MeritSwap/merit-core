@@ -1,0 +1,220 @@
+// Cloudflare Pages Function: forwards /api/* requests to the swap services.
+// Cloudflare equivalent of the vercel.json rewrites + api/ functions on Vercel.
+// Keys are set in Cloudflare under Settings → Variables and Secrets (NEAR_INTENTS_JWT, RELAY_API_KEY);
+// they never reach the browser.
+
+// Ordered address list per service: if the first returns 429/5xx, the next is tried.
+// THORChain's own official endpoints back up Liquify (Liquify applies a daily per-IP quota, and since
+// Cloudflare's egress IPs are shared with other sites, the quota can run out quickly).
+const UPSTREAM = {
+  thornode: ['https://gateway.liquify.com/chain/thorchain_api/', 'https://thornode.thorchain.network/'],
+  midgard: ['https://gateway.liquify.com/chain/thorchain_midgard/', 'https://midgard.thorchain.network/'],
+  // Second source for deposit address verification: THORNodes operated independently of Liquify.
+  // 2026-11-30: the Redacted node went down (Cloudflare 1016) and THORChain's own address doesn't resolve in DNS;
+  // THORWallet's node was moved first, the others are tried as fallbacks if they come back.
+  thornode2: ['https://thorchain-thornode-lb-1.thorwallet.org/', 'https://api.redacted.money/', 'https://thornode.thorchain.network/'],
+  mayanode: ['https://mayanode.mayachain.info/mayachain/'],
+  mayamidgard: ['https://midgard.mayachain.info/v2/'],
+  memoless: ['https://api.thorchain.org/memoless/api/v1/'],
+  prices: ['https://api.coingecko.com/api/v3/'],
+  cfrpc: ['https://rpc.mainnet.chainflip.io/'],
+  cf: ['https://chainflip-swap.chainflip.io/'],
+  '1click': ['https://1click.chaindefuser.com/'],
+  relay: ['https://api.relay.link/'],
+  // Houdini (Private swap): the key and the compliance headers Houdini requires are added here
+  houdini: ['https://api-partner.houdiniswap.com/'],
+  // BOB Gateway (BTC → EVM tokens): key optional (BOB_API_KEY); if present, integrator pricing + higher limits
+  bob: ['https://gateway-api-mainnet.gobob.xyz/'],
+  // Layerswap (bridge with deposit addresses): key LAYERSWAP_API_KEY, added in the X-LS-APIKEY header
+  layerswap: ['https://api.layerswap.io/'],
+  // Aurora Intents reusable deposit addresses (NEAR Intents): key AURORA_INTENTS_KEY, Aurora wants it inside the path
+  aurora: ['https://intents-api.aurora.dev/'],
+  // DexScreener (Any token page): token liquidity, volume and age. Keyless, public API.
+  dex: ['https://api.dexscreener.com/'],
+  // GeckoTerminal (Any token page): trending tokens on a chain, pools by volume, token security info.
+  // If COINGECKO_DEMO_KEY is set, CoinGecko's onchain endpoint (per-key quota); otherwise the public GeckoTerminal.
+  gt: ['https://api.geckoterminal.com/api/v2/'],
+}
+
+// GET responses that are the same for everyone are cached briefly at the edge: faster, and it protects the quota.
+// [service, path pattern, seconds] — anything that doesn't match (price quotes, swap status etc.) is never cached.
+const CACHE = [
+  ['midgard', /^v2\/pools$/, 30],
+  ['thornode', /^thorchain\/inbound_addresses$/, 15],
+  ['thornode2', /^thorchain\/vaults\/asgard$/, 10],
+  ['thornode', /^thorchain\/mimir$/, 60],
+  ['memoless', /^assets$/, 60],
+  ['mayamidgard', /^pools$/, 30],
+  ['prices', /^simple\/price$/, 60],
+  ['cf', /^v2\/assets$/, 300],
+  ['1click', /^v0\/tokens$/, 300],
+  ['relay', /^chains$/, 600],
+  ['houdini', /^v2\/tokens$/, 3600],
+  ['bob', /^v4\/get-routes$/, 600],
+  ['layerswap', /^api\/v2\/networks$/, 600],
+  ['layerswap', /^api\/v2\/destinations$/, 300],
+  ['layerswap', /^api\/v2\/limits$/, 60],
+  ['relay', /^currencies\/v2$/, 600, 'post'],
+  ['dex', /^latest\/dex\/search$/, 60],
+  ['dex', /^tokens\/v1\//, 60],
+  ['gt', /^networks\/[a-z0-9_-]+\/(trending_pools|pools)$/, 300],
+  ['gt', /^networks\/[a-z0-9_-]+\/tokens\/0x[0-9a-f]{40}\/info$/, 1800],
+]
+
+// For services with a key, only the endpoints a swap needs are allowed, so the proxy can't be used for anything else
+const ALLOWED = {
+  // Public nodes are also limited to the endpoints the site uses: Merit must not become a free proxy for others
+  thornode: [/^thorchain\/(inbound_addresses|mimir|vaults\/asgard|quote\/swap|quote\/limit)$/],
+  midgard: [/^v2\/(pools|actions)$/],
+  mayanode: [/^(quote\/swap|vaults\/asgard|inbound_addresses)$/],
+  mayamidgard: [/^(pools|actions|mayachain\/inbound_addresses)$/],
+  memoless: [/^(assets|register|preflight)$/],
+  prices: [/^simple\/price$/],
+  houdini: [/^v2\/tokens$/, /^v2\/quotes$/, /^v2\/exchanges$/, /^v2\/orders\/[A-Za-z0-9_-]{6,64}$/],
+  thornode2: [/^thorchain\/vaults\/asgard$/, /^thorchain\/inbound_addresses$/],
+  '1click': [/^v0\/tokens$/, /^v0\/quote$/, /^v0\/status$/, /^v0\/deposit\/submit$/, /^v0\/orders$/, /^v0\/orders\/order_[A-Za-z0-9]{6,40}$/, /^v0\/orders\/order_[A-Za-z0-9]{6,40}\/cancel$/],
+  bob: [/^v4\/get-routes$/, /^v4\/get-quote$/, /^v4\/create-order$/, /^v4\/get-order\/[A-Za-z0-9_-]{6,100}$/],
+  // The swap list (GET api/v2/swaps: swaps of ALL users under our key) is never opened; a single swap by UUID only
+  layerswap: [/^api\/v2\/(networks|destinations|limits|quote)$/, /^api\/v2\/swaps$/, /^api\/v2\/swaps\/by_transaction_hash\/[A-Za-z0-9]{40,100}$/, /^api\/v2\/swaps\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i],
+  relay: [/^chains$/, /^currencies\/v2$/, /^quote\/v2$/, /^requests\/v3$/, /^intents\/status\/v3$/],
+  // enabled: whether a key is set (not forwarded upstream). Creating an address is POST only, status is GET only.
+  aurora: [/^enabled$/, /^persistent-deposit-address$/, /^persistent-deposit-address-data$/, /^persistent-deposit-status$/],
+  gt: [/^networks\/[a-z0-9_-]{2,24}\/(trending_pools|pools)$/, /^networks\/[a-z0-9_-]{2,24}\/tokens\/0x[0-9a-f]{40}\/info$/],
+  dex: [/^latest\/dex\/search$/, /^tokens\/v1\/[a-z0-9-]{2,24}\/0x[0-9a-fA-F]{40}(,0x[0-9a-fA-F]{40}){0,29}$/],
+}
+
+// NEAR Intents: "Authorization: Bearer" if JWT, otherwise "X-API-Key"
+function oneClickAuth(key) {
+  const k = (key || '').trim()
+  if (!k) return {}
+  return /^eyJ[\w-]*\.[\w-]+\.[\w-]+$/.test(k) ? { Authorization: `Bearer ${k}` } : { 'X-API-Key': k }
+}
+
+// Regions where BOB Gateway is closed for compliance reasons (docs.gobob.xyz/gateway/faq, 2026-12-01).
+// Integrators must apply the same restriction: BOB requests from these countries are never forwarded.
+const BOB_BLOCKED = new Set(['AF', 'AL', 'BD', 'BY', 'KH', 'CF', 'CN', 'CU', 'CD', 'GN', 'HT', 'IR', 'IQ', 'LB', 'LY', 'ML', 'MM', 'NI', 'KP', 'PK', 'RU', 'RW', 'SO', 'SS', 'SD', 'SY', 'TZ', 'UG', 'GB', 'US', 'VE', 'YE', 'ZW'])
+// In Ukraine: Crimea (43), Sevastopol (40), Donetsk (14), Luhansk (09), Kherson (65), Zaporizhzhia (23) — ISO 3166-2 codes
+const BOB_BLOCKED_UA = new Set(['43', '40', '14', '09', '65', '23'])
+const bobBlocked = (cf) => !!cf && (BOB_BLOCKED.has(cf.country) || (cf.country === 'UA' && BOB_BLOCKED_UA.has(String(cf.regionCode || ''))))
+
+const json = (status, message) => new Response(JSON.stringify({ message }), { status, headers: { 'content-type': 'application/json' } })
+
+// Simple request limit (per IP, per minute). Each Cloudflare server keeps its own counter; the goal is to make
+// abuse (burning through our keys' quota) harder, never to get in the way of a normal user.
+const LIMITS = { '1click': 120, relay: 120, dex: 120, gt: 60, houdini: 30, bob: 120, layerswap: 120, aurora: 60, default: 600 }
+const hits = new Map()
+function limited(ip, service) {
+  const max = LIMITS[service] || LIMITS.default
+  const now = Date.now(), key = ip + '|' + (LIMITS[service] ? service : '*')
+  let h = hits.get(key)
+  if (!h || now - h.t > 60_000) { h = { t: now, n: 0 }; hits.set(key, h) }
+  h.n++
+  if (hits.size > 5000) for (const [k, v] of hits) if (now - v.t > 60_000) hits.delete(k)
+  return h.n > max
+}
+
+export async function onRequest({ request, env, params, waitUntil }) {
+  const [service, ...rest] = [].concat(params.path || [])
+  const bases = UPSTREAM[service]
+  if (!bases) return json(404, 'Not found')
+  if (limited(request.headers.get('cf-connecting-ip') || 'unknown', service)) return json(429, 'Too many requests. Please wait a minute and try again.')
+  if (!['GET', 'POST'].includes(request.method)) return json(405, 'Method not allowed')
+  if ((service === 'dex' || service === 'gt') && request.method !== 'GET') return json(405, 'Method not allowed')
+  const path = rest.join('/')
+  if (ALLOWED[service] && !ALLOWED[service].some((r) => r.test(path))) return json(404, 'Not found')
+  if (service === 'bob' && bobBlocked(request.cf)) return json(451, 'BOB Gateway is not available in your region.')
+  // Limit orders: the list endpoint (orders of ALL users under our key) is never opened; only the create POST
+  if (service === '1click' && path === 'v0/orders' && request.method !== 'POST') return json(404, 'Not found')
+  if (service === '1click' && /\/cancel$/.test(path) && request.method !== 'POST') return json(404, 'Not found')
+  if (service === 'layerswap' && path === 'api/v2/swaps' && request.method !== 'POST') return json(404, 'Not found')
+  if (service === 'layerswap' && /^api\/v2\/swaps\/./.test(path) && request.method !== 'GET') return json(404, 'Not found')
+  // Aurora: the key is appended to the end of the path (api/<endpoint>/<key>); the browser never sees it
+  let upPath = path
+  const url0 = new URL(request.url)
+  if (service === 'aurora') {
+    const k = (env.AURORA_INTENTS_KEY || '').trim()
+    if (path === 'enabled') return new Response(JSON.stringify({ enabled: !!k }), { headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } })
+    if (!k) return json(503, 'NEAR Intents addresses are not configured.')
+    if (path === 'persistent-deposit-address' && request.method !== 'POST') return json(404, 'Not found')
+    if (path === 'persistent-deposit-status' && request.method !== 'GET') return json(404, 'Not found')
+    // Single-address lookup only (?address=…): the list of every address under our key is never opened
+    if (path === 'persistent-deposit-address-data' && (request.method !== 'GET' || !url0.searchParams.get('address'))) return json(404, 'Not found')
+    upPath = `api/${path}/${encodeURIComponent(k)}`
+  }
+
+  const url = new URL(request.url)
+  const headers = { accept: request.headers.get('accept') || 'application/json' }
+  const ct = request.headers.get('content-type')
+  if (ct) headers['content-type'] = ct
+  const client = request.headers.get('x-client-id')
+  if (client) headers['x-client-id'] = client
+  if (service === '1click') Object.assign(headers, oneClickAuth(env.NEAR_INTENTS_JWT))
+  // CoinGecko rejects requests without a descriptive User-Agent with 403
+  if (service === 'prices' || service === 'dex') headers['user-agent'] = 'meritswap.com (+https://meritswap.com)'
+  let gtBases = null
+  if (service === 'gt') {
+    headers.accept = 'application/json'
+    const k = (env.COINGECKO_DEMO_KEY || '').trim()
+    if (k) { headers['x-cg-demo-api-key'] = k; gtBases = ['https://api.coingecko.com/api/v3/onchain/', ...bases] }
+  }
+  if (service === 'relay' && (env.RELAY_API_KEY || '').trim()) headers['x-api-key'] = env.RELAY_API_KEY.trim()
+  if (service === 'bob') {
+    headers['user-agent'] = 'meritswap.com (+https://meritswap.com)'
+    const k = (env.BOB_API_KEY || '').trim()
+    if (k) headers.authorization = `Bearer ${k}`
+  }
+  if (service === 'layerswap') {
+    const k = (env.LAYERSWAP_API_KEY || '').trim()
+    // Price endpoints work without a key; opening a swap and swap status need our key
+    if (/^api\/v2\/swaps/.test(path) && !k) return json(503, 'Layerswap is not configured.')
+    if (k) headers['X-LS-APIKEY'] = k
+  }
+  if (service === 'houdini') {
+    const key = (env.HOUDINI_API_KEY || '').trim(), secret = (env.HOUDINI_API_SECRET || '').trim()
+    if (!key || !secret) return json(503, 'Private swaps are not configured.')
+    headers.authorization = `${key}:${secret}`
+    // Houdini's mandatory compliance headers: only forwarded, never stored anywhere at Merit
+    headers['x-user-ip'] = request.headers.get('cf-connecting-ip') || ''
+    headers['x-user-agent'] = (request.headers.get('user-agent') || '').slice(0, 300)
+    headers['x-user-timezone'] = (request.headers.get('x-user-timezone') || 'UTC').slice(0, 64)
+  }
+
+  const body = request.method === 'POST' ? await request.arrayBuffer() : undefined
+  // GETs are cached by URL; "static" POSTs such as token lists (Relay currencies) by a digest of the body
+  const rule = CACHE.find(([sv, re]) => sv === service && re.test(path))
+  const ttl = rule && (request.method === 'GET' || rule[3] === 'post') ? rule[2] : 0
+  let cacheKey = null
+  if (ttl) {
+    const k = new URL(url.toString())
+    if (body) {
+      const h = await crypto.subtle.digest('SHA-256', body)
+      k.searchParams.set('__b', [...new Uint8Array(h)].map((b) => b.toString(16).padStart(2, '0')).join(''))
+    }
+    cacheKey = new Request(k.toString(), { method: 'GET' })
+  }
+  if (cacheKey) {
+    const hit = await caches.default.match(cacheKey)
+    if (hit) return hit
+  }
+
+  // Try in order: on quota (429) or server error (5xx), move to the fallback address
+  let r, used = ''
+  for (const base of gtBases || bases) {
+    used = base
+    try {
+      // If the verification node doesn't answer, don't keep the user waiting: move to the next address after 8 s
+      const signal = service === 'thornode2' ? AbortSignal.timeout(8000) : undefined
+      r = await fetch(base + upPath + url.search, { method: request.method, headers, body, signal })
+      if (r.status !== 429 && r.status < 500) break
+    } catch {
+      r = new Response(JSON.stringify({ message: 'Upstream unreachable' }), { status: 502, headers: { 'content-type': 'application/json' } })
+    }
+  }
+  const out = new Headers({ 'content-type': r.headers.get('content-type') || 'application/json' })
+  // Which upstream host answered: lets the browser check that its two vault sources really are different operators
+  try { out.set('x-upstream', new URL(used).host) } catch { /* no upstream */ }
+  out.set('cache-control', ttl && r.ok ? `public, max-age=${ttl}` : 'no-store')
+  const res = new Response(r.body, { status: r.status, headers: out })
+  if (cacheKey && r.ok) waitUntil(caches.default.put(cacheKey, res.clone()))
+  return res
+}
