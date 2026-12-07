@@ -1,6 +1,6 @@
 // Deposit address sanity, price protection and the market-price loss guard.
 import { describe, test, expect } from 'vitest';
-import { saneDeposit, notWorse, minOutNotWorse, valueLoss, lossBlocks } from '../src/lib/guard.js';
+import { saneDeposit, sameAmount, notWorse, minOutNotWorse, valueLoss, lossBlocks } from '../src/lib/guard.js';
 
 const BTC = 'bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq';
 
@@ -25,4 +25,12 @@ describe('loss guard', () => {
   test('30% loss on $20 is not blocked (fees on small amounts)', () => expect(lossBlocks(valueLoss(m, m, 0.2, 0.14))).toBe(false));
   test('3% loss is not blocked', () => expect(lossBlocks(valueLoss(m, m, 10, 9.7))).toBe(false));
   test('no market price: no verdict', () => expect(valueLoss({}, m, 1, 1)).toBe(null));
+});
+
+describe('sameAmount', () => {
+  test('exact amount passes', () => expect(sameAmount({ amount: '0.0007' }, '0.0007').amount).toBe('0.0007'));
+  test('formatting difference passes', () => expect(sameAmount({ amount: '0.00070000' }, 0.0007).amount).toBe('0.00070000'));
+  test('route asking for much more is blocked', () => expect(() => sameAmount({ amount: '0.00130043' }, '0.0007')).toThrow(/Security/));
+  test('route asking for less is blocked', () => expect(() => sameAmount({ amount: '0.0006' }, '0.0007')).toThrow(/Security/));
+  test('missing amount is blocked', () => expect(() => sameAmount({}, '0.0007')).toThrow(/Security/));
 });

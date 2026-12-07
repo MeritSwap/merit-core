@@ -31,6 +31,16 @@ export function memoHasDest(memo, dest) {
   if (!got || !want || got.toLowerCase() !== want) throw new Error("Security check failed: the swap instructions don't match your recipient address. Nothing was sent.");
 }
 
+// 2b) The amount to send must be the amount the user confirmed. A route may not quietly ask for more (the user
+// would swap more than they agreed to) or less (the deposit would not match the order). Tiny formatting
+// differences (0.1%) are allowed.
+export function sameAmount(ch, asked) {
+  const want = Number(asked), got = Number(ch?.amount);
+  if (!(want > 0) || !(got > 0) || Math.abs(got - want) > want * 0.001)
+    throw new Error(`Security check failed: the route asked for ${got > 0 ? got : "an unknown amount"} instead of the ${want} you confirmed. Nothing was sent. Please try again.`);
+  return ch;
+}
+
 // 3) The fresh quote fetched when the address is opened must not be below the "Minimum payout" shown in the confirm window
 export function notWorse(ch, q, slippageBps) {
   const shown = Number(q?.expected_amount_out) / 1e8;

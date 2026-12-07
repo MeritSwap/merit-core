@@ -11,7 +11,7 @@ import { bobOpen } from "./bob";
 import { layerswapOpen } from "./layerswap";
 import { cfQuote, cfOpenChannel } from "./chainflip";
 import { thorLimitQuote, withTtl, thorTtlBlocks, nearLimitOpen } from "./limit";
-import { saneDeposit, memoHasDest, notWorse, minOutNotWorse } from "./guard";
+import { saneDeposit, sameAmount, memoHasDest, notWorse, minOutNotWorse } from "./guard";
 
 const isPaused = (pause, src) => !!(pause?.paused || pause?.sources?.includes(src));
 const fmt8 = (v) => Number(v || 0).toLocaleString("en-US", { maximumFractionDigits: 8 });
@@ -28,20 +28,22 @@ function memolessHaltedError(msg) {
 export async function openChannel({ src, amt, q, from, to, dest, refundAddr, slippage, pause, gas = false }) {
   if (isPaused(pause, src)) throw new Error("Swaps are temporarily paused. Please try again later.");
   const sane = (ch) => saneDeposit(ch, { chain: from.chain, dest, refundAddr });
+  // Every route except THORChain (which rounds on purpose, handled below) must ask for exactly the confirmed amount
+  const exact = (ch) => sameAmount(sane(ch), amt);
   const base = { from, to, dest, refundAddr };
 
-  if (src === "relay") return { ...notWorse(sane(await relayOpen({ from, to, amount: amt, dest, refundAddr, gas })), q, slippage), ...base, quote: q };
-  if (src === "bob") return { ...notWorse(sane(await bobOpen({ from, to, amount: amt, dest, refundAddr, slippageBps: slippage })), q, slippage), ...base, quote: q };
-  if (src === "near") return { ...notWorse(sane(await nearOpen({ from, to, amount: amt, dest, refundAddr, slippageBps: slippage })), q, slippage), ...base, quote: q };
+  if (src === "relay") return { ...notWorse(exact(await relayOpen({ from, to, amount: amt, dest, refundAddr, gas })), q, slippage), ...base, quote: q };
+  if (src === "bob") return { ...notWorse(exact(await bobOpen({ from, to, amount: amt, dest, refundAddr, slippageBps: slippage })), q, slippage), ...base, quote: q };
+  if (src === "near") return { ...notWorse(exact(await nearOpen({ from, to, amount: amt, dest, refundAddr, slippageBps: slippage })), q, slippage), ...base, quote: q };
   if (src === "layerswap") {
-    const ch = minOutNotWorse(sane(await layerswapOpen({ from, to, amount: amt, dest, refundAddr, slippageBps: slippage })), q, slippage);
+    const ch = minOutNotWorse(exact(await layerswapOpen({ from, to, amount: amt, dest, refundAddr, slippageBps: slippage })), q, slippage);
     return { ...ch, ...base, quote: q };
   }
   if (src === "chainflip") {
     // Open the channel with a fresh quote (price protection is set from this quote)
     const cq = await cfQuote({ from, to, amount: amt });
     if (cq.belowMinOnly) throw new Error(`Minimum for Chainflip is ${fmt8(Number(cq.recommended_min_amount_in) / 1e8)} ${from.symbol}`);
-    const ch = sane(await cfOpenChannel({ quote: cq, destAddress: dest, refundAddress: refundAddr, slippageBps: slippage }));
+    const ch = exact(await cfOpenChannel({ quote: cq, destAddress: dest, refundAddress: refundAddr, slippageBps: slippage }));
     return { ...ch, ...base, expectedOut: Number(cq.expected_amount_out) / 1e8, quote: cq };
   }
   if (src === "thorchain") {
