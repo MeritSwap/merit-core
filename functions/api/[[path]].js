@@ -97,6 +97,43 @@ const BOB_BLOCKED = new Set(['AF', 'AL', 'BD', 'BY', 'KH', 'CF', 'CN', 'CU', 'CD
 const BOB_BLOCKED_UA = new Set(['43', '40', '14', '09', '65', '23'])
 const bobBlocked = (cf) => !!cf && (BOB_BLOCKED.has(cf.country) || (cf.country === 'UA' && BOB_BLOCKED_UA.has(String(cf.regionCode || ''))))
 
+// Open-swap limit: at most OPEN_MAX deposit addresses / orders per IP per hour, across all routes.
+// Prices and comparisons are never limited by this. Stops one connection from opening order after order without
+// paying (it burns our partner keys' standing with Houdini / NEAR and fills the swap records).
+// Counted in Cloudflare's cache (per data center, no KV quota) plus memory as a fallback.
+const OPEN_MAX = 8
+const OPEN_WINDOW = 3600_000
+function isOpen(service, path, body) {
+  if (service === 'houdini') return path === 'v2/exchanges'
+  if (service === 'bob') return path === 'v4/create-order'
+  if (service === 'layerswap') return path === 'api/v2/swaps'
+  if (service === 'memoless') return path === 'register'
+  if (service === 'aurora') return path === 'persistent-deposit-address'
+  if (service === '1click') {
+    if (path === 'v0/orders') return true
+    if (path !== 'v0/quote') return false
+    try { return JSON.parse(new TextDecoder().decode(body)).dry === false } catch { return false }
+  }
+  return false
+}
+const opens = new Map()
+async function openLimited(request, url) {
+  const ip = request.headers.get('cf-connecting-ip') || 'unknown'
+  const now = Date.now()
+  const h = [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode('open|' + ip)))].slice(0, 12).map((b) => b.toString(16).padStart(2, '0')).join('')
+  const key = new Request(`${url.origin}/__rl/open/${h}`)
+  // Memory and cache hold the same list; whichever has seen more opens is used
+  let list = opens.get(h) || []
+  try { const hit = await caches.default.match(key); if (hit) { const c = await hit.json(); if (Array.isArray(c) && c.length > list.length) list = c } } catch { /* memory only */ }
+  list = list.filter((t) => now - t < OPEN_WINDOW)
+  if (list.length >= OPEN_MAX) return true
+  list.push(now)
+  opens.set(h, list)
+  if (opens.size > 5000) for (const [k, v] of opens) if (!v.some((t) => now - t < OPEN_WINDOW)) opens.delete(k)
+  try { await caches.default.put(key, new Response(JSON.stringify(list), { headers: { 'content-type': 'application/json', 'cache-control': 'max-age=3600' } })) } catch { /* memory only */ }
+  return false
+}
+
 const json = (status, message) => new Response(JSON.stringify({ message }), { status, headers: { 'content-type': 'application/json' } })
 
 // Simple request limit (per IP, per minute). Each Cloudflare server keeps its own counter; the goal is to make
@@ -180,6 +217,10 @@ export async function onRequest({ request, env, params, waitUntil }) {
   }
 
   const body = request.method === 'POST' ? await request.arrayBuffer() : undefined
+  // Opening a swap (a real deposit address / order, not a price) is limited per connection: see openLimited
+  if (body && isOpen(service, path, body) && (await openLimited(request, url))) {
+    return json(429, `Too many open swaps from your connection (${OPEN_MAX} per hour). Please complete one or wait for it to expire, then try again.`)
+  }
   // GETs are cached by URL; "static" POSTs such as token lists (Relay currencies) by a digest of the body
   const rule = CACHE.find(([sv, re]) => sv === service && re.test(path))
   const ttl = rule && (request.method === 'GET' || rule[3] === 'post') ? rule[2] : 0

@@ -17,7 +17,7 @@ async function call(path, body) {
 }
 
 function friendly(j, status) {
-  if (status === 429) return "Too many requests. Please wait a minute and try again.";
+  if (status === 429) return /open swaps/i.test(j.message || "") ? j.message : "Too many requests. Please wait a minute and try again.";
   if (status === 503) return "Private swaps are not available right now.";
   if (status === 403 || j.code === "RESTRICTED_COUNTRY" || /country|region|restricted/i.test(j.message || "")) return "Private swaps aren't available in your region.";
   if (/address/i.test(j.message || "") && /invalid|valid/i.test(j.message || "")) return "That address isn't valid for this chain.";
