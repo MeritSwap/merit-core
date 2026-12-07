@@ -55,7 +55,22 @@ const fromBase = (v, dec) => Number(BigInt(v)) / 10 ** dec;
 const to1e8 = (v, dec) => String((BigInt(v) * 10n ** 8n) / 10n ** BigInt(dec));
 
 // Converts a quote to the common format the UI uses
-export async function cfQuote({ from, to, amount }) {
+// When the SDK fails before it can quote ("Failed to fetch network info"), ask Chainflip's backend why:
+// during maintenance it answers 503 with a message. The user then sees that instead of the SDK's internal error.
+async function whyDown(e) {
+  if (!/network info|fetch/i.test(e?.message || "")) return e;
+  try {
+    const r = await fetch(`${CONFIG.CF_BACKEND}/api/networkInfo`);
+    if (r.status === 503) {
+      const j = await r.json().catch(() => ({}));
+      return Object.assign(new Error(/maintenance/i.test(j.message || "") ? "Chainflip is down for maintenance right now." : "Chainflip is temporarily unavailable."), { paused: true });
+    }
+  } catch { /* keep the original error */ }
+  return e;
+}
+
+export const cfQuote = (args) => cfQuoteRaw(args).catch(async (e) => { throw await whyDown(e); });
+async function cfQuoteRaw({ from, to, amount }) {
   const list = await cfAssets();
   const fa = match(list, from), ta = match(list, to);
   if (!fa || !ta) { const e = new Error("Pair not supported on Chainflip"); e.unsupported = true; throw e; }
@@ -85,7 +100,7 @@ export async function cfQuote({ from, to, amount }) {
 // Opens a deposit channel: the user sends to this address and Chainflip does the rest.
 // If the price falls below the minimum or time runs out, the funds are refunded to refundAddress.
 export async function cfOpenChannel({ quote, destAddress, refundAddress, slippageBps }) {
-  const s = await sdk();
+  const s = await sdk().catch(async (e) => { throw await whyDown(e); });
   const r = await s.requestDepositAddressV2({
     quote: quote.raw,
     destAddress,

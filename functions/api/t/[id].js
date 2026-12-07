@@ -1,8 +1,9 @@
 // GET  /api/t/<id>  → { track }          Fetches swap info from a short link
 // POST /api/t/<id>  → { counted }        Called when a swap finishes: added to volume once if verified with the source
-import { ID_RE, parseTrack, jres, limited, verifyDone, markDone } from '../../_shared/short.js'
+import { ID_RE, parseTrack, jres, limited, verifyDone, markDone, sweepPending } from '../../_shared/short.js'
 
-export async function onRequestGet({ params, env }) {
+export async function onRequestGet({ params, env, waitUntil }) {
+  waitUntil?.(sweepPending(env).catch(() => {}))
   if (!env.ERRLOG || !ID_RE.test(params.id)) return jres(404, { message: 'Not found' })
   const rec = await env.ERRLOG.get(`t:${params.id}`, 'json')
   if (!rec) return jres(404, { message: 'Not found' })

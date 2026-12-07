@@ -3,7 +3,7 @@
 //   &status=done|open                                    completed only / not completed only
 //   &format=json                                         JSON
 // Every swap started on the site (with a tracking link) is listed; ones abandoned without a deposit show as "open / expired".
-import { parseTrack, swapMeta, verifyDone, markDone, deliveredAt } from '../_shared/short.js'
+import { parseTrack, swapMeta, sweepPending } from '../_shared/short.js'
 import { requireAdmin } from '../_shared/admin.js'
 
 const MAX_PAGES = 10          // at most 10,000 records are scanned
@@ -49,25 +49,11 @@ async function build(request, env, url) {
     return m ? { id: k.name.slice(2), ...m } : null
   }))
 
-  // 3) Check recent swaps not yet reported as completed with their source (the user may have closed the page).
-  //    Expired ones are checked too: the user may have sent before expiry. At most 12, so the page stays fast.
+  // 3) Check unfinished swaps from the last 3 days with their source (the user may have closed the page,
+  //    or the window expired before their transaction confirmed). Least recently checked first, at most 25 per load.
   const now = Date.now()
-  const pending = rows.filter((r) => r && !r.done && now - (r.created || 0) < 3 * 86400e3)
-    .sort((a, b) => (b.created || 0) - (a.created || 0)).slice(0, 12)
-  await Promise.all(pending.map(async (r) => {
-    try {
-      const key = `t:${r.id}`
-      const rec = await env.ERRLOG.get(key, 'json')
-      const o = rec && !rec.done && parseTrack(rec.track)
-      if (!o) return
-      const v = await verifyDone(o, env, rec.created)
-      if (!v?.ok) return
-      const usd = Math.min(Math.max(v.usd > 0 ? v.usd : Number(o.u) || 0, 0), 5_000_000)
-      const counted = await markDone(env.ERRLOG, key, rec, o, usd, v.ref, v.tx, v.at, false)
-      const del = deliveredAt(rec.created, v.at, false)
-      Object.assign(r, { done: Date.now(), usd, ...(del ? { at: del.t } : {}), ...(counted ? {} : { dup: 1 }) })
-    } catch { /* if it can't be checked, the old status stays */ }
-  }))
+  const found = await sweepPending(env, { force: true, keys }).catch(() => [])
+  for (const f of found) { const r = rows.find((x) => x && x.id === f.id); if (r) Object.assign(r, f) }
 
   const route = url.searchParams.get('route'), status = url.searchParams.get('status')
   const list = rows.filter(Boolean)

@@ -1,5 +1,5 @@
 // POST /api/t  { track }  →  { id }   Creates a short tracking link: meritswap.com/tx/<id>
-import { parseTrack, idFor, jres, limited, TTL, swapMeta } from '../../_shared/short.js'
+import { parseTrack, idFor, jres, limited, TTL, swapMeta, sweepPending } from '../../_shared/short.js'
 import { cleanSnap, independentQuotes, createReceipt, maybeClose } from '../../_shared/proof.js'
 
 // Receipt (provable best price): when a swap is first recorded, the routes the browser saw + the server's independent quotes
@@ -20,6 +20,7 @@ export async function onRequestPost({ request, env, waitUntil }) {
   // If an old (16-character) record exists for this swap, use it: the same swap must not be recorded twice
   const old = await idFor(o, 16)
   const oldRec = await env.ERRLOG.get(`t:${old}`, 'json')
+  waitUntil?.(sweepPending(env).catch(() => {}))
   if (oldRec) return jres(200, { id: old, ...(oldRec.proof ? { proof: oldRec.proof } : {}) })
   const id = await idFor(o)
   const key = `t:${id}`

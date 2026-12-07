@@ -204,11 +204,13 @@ export async function markDone(kv, key, rec, o, usd, ref, tx, at = 0, live = fal
 export async function addPublic(kv, o, usd, created, done, del) {
   const list = (await kv.get('pub:recent', 'json')) || []
   const cut = (v, n) => String(v || '').slice(0, n)
+  // A swap counted late (found by the sweep) is placed at its real delivery time, not "just now"
   list.unshift({
-    t: done, s: o.s || 'thorchain',
+    t: del?.real ? del.t : done, s: o.s || 'thorchain',
     f: cut(o.f?.symbol || o.f?.id, 16), fc: cut(o.f?.chain, 8), to: cut(o.t?.symbol || o.t?.id, 16), tc: cut(o.t?.chain, 8),
     usd: Math.round(Number(usd) || 0), secs: created && del ? Math.max(0, Math.round((del.t - created) / 1000)) : null, ...(del?.real ? { a: 1 } : {}),
   })
+  list.sort((a, b) => (b.t || 0) - (a.t || 0))
   await kv.put('pub:recent', JSON.stringify(list.slice(0, 60)))
 }
 
@@ -219,4 +221,45 @@ export async function addStats(kv, o, usd) {
     kv.put('stats:total', JSON.stringify(bump(tot, o, usd))),
     kv.put(`stats:d:${day}`, JSON.stringify(bump(d, o, usd)), { expirationTtl: 400 * 86400 }),
   ])
+}
+
+// Server-side sweep: unfinished swaps from the last 3 days are checked with their source, so a swap is counted
+// even if the user closed the page or the deposit window expired before their transaction confirmed.
+// Runs at most every 20 min per instance (KV list quota); each run checks the least recently checked records first.
+let lastSweep = 0
+const checkedAt = new Map()
+export async function sweepPending(env, { force = false, max = 25, keys = null } = {}) {
+  const now = Date.now()
+  if (!env?.ERRLOG || (!force && now - lastSweep < 20 * 60_000)) return []
+  lastSweep = now
+  if (!keys) {
+    keys = []
+    let cursor
+    for (let i = 0; i < 10; i++) {
+      const r = await env.ERRLOG.list({ prefix: 't:', cursor })
+      keys.push(...r.keys)
+      if (r.list_complete) break
+      cursor = r.cursor
+    }
+  }
+  if (checkedAt.size > 5000) checkedAt.clear()
+  const pend = keys.filter((k) => k.metadata && !k.metadata.done && now - (k.metadata.created || 0) < 3 * 86400e3)
+    .sort((a, b) => (checkedAt.get(a.name) || 0) - (checkedAt.get(b.name) || 0) || (b.metadata.created || 0) - (a.metadata.created || 0))
+    .slice(0, max)
+  const out = []
+  await Promise.all(pend.map(async (k) => {
+    checkedAt.set(k.name, now)
+    try {
+      const rec = await env.ERRLOG.get(k.name, 'json')
+      const o = rec && !rec.done && parseTrack(rec.track)
+      if (!o) return
+      const v = await verifyDone(o, env, rec.created)
+      if (!v?.ok) return
+      const usd = Math.min(Math.max(v.usd > 0 ? v.usd : Number(o.u) || 0, 0), 5_000_000)
+      const counted = await markDone(env.ERRLOG, k.name, rec, o, usd, v.ref, v.tx, v.at, false)
+      const del = deliveredAt(rec.created, v.at, false)
+      out.push({ id: k.name.slice(2), done: Date.now(), usd, ...(del ? { at: del.t } : {}), ...(counted ? {} : { dup: 1 }) })
+    } catch { /* checked again on a later run */ }
+  }))
+  return out
 }
