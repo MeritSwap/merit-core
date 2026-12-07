@@ -52,11 +52,33 @@ export async function openChannel({ src, amt, q, from, to, dest, refundAddr, sli
     memoHasDest(tq.memo, dest);
     if ((tq.fees?.slippage_bps || 0) > slippage) throw new Error("Price moved: impact is now above your max slippage. Lower the amount or raise max slippage.");
     // Minimum to receive: expected output minus slippage. If it falls below, THORChain refunds the swap.
-    const memo = withLimit(tq.memo, Number(tq.expected_amount_out) * (1 - slippage / 10000));
-    const ch = sane(await createDepositChannel({ asset: from.id, memo, amount: amt, dest }));
+    let memo = withLimit(tq.memo, Number(tq.expected_amount_out) * (1 - slippage / 10000));
+    let ch = sane(await createDepositChannel({ asset: from.id, memo, amount: amt, dest }));
+    let fq = tq;
+    // Wallet-free deposits carry a swap reference in the last digits of the amount, so THORChain rounds the
+    // amount to send (on BTC up to ~0.001 above what was entered). The user must never be asked for a very
+    // different amount than the one they confirmed, and the expected output must match what is actually sent.
+    const asked = Number(amt), need = Number(ch.amount);
+    if (!(need > 0)) throw new Error("Couldn't calculate the deposit amount. Try again.");
+    if (need > asked * 1.25) {
+      const e = new Error(`THORChain's wallet-free route needs ${fmt8(need)} ${from.symbol} for this swap (it rounds the amount to tag your deposit). Enter ${fmt8(need)} ${from.symbol}, or pick another route.`);
+      e.suggestAmount = need;
+      throw e;
+    }
+    if (need > asked * 1.005) {
+      // Re-price for the amount that will really be sent and register that memo (its limit fits the new amount)
+      fq = await fetchQuote({ from: from.id, to: to.id, amount1e8: Math.round(need * 1e8), destination: dest, interval: q?.streamInterval || 1 });
+      if (!fq.memo) throw new Error("Quote is missing swap instructions. Try again.");
+      memoHasDest(fq.memo, dest);
+      if ((fq.fees?.slippage_bps || 0) > slippage) throw new Error("Price moved: impact is now above your max slippage. Lower the amount or raise max slippage.");
+      memo = withLimit(fq.memo, Number(fq.expected_amount_out) * (1 - slippage / 10000));
+      ch = sane(await createDepositChannel({ asset: from.id, memo, amount: need, dest }));
+      if (Number(ch.amount) > need * 1.25) throw new Error("Couldn't calculate the deposit amount. Try again.");
+      ch = { ...ch, adjustedFrom: String(amt) };
+    }
     // Is the address the active vault address according to two independent THORChain sources?
     await verifyThorAddress({ chain: from.chain, address: ch.address });
-    return { ...ch, source: "thorchain", from, to, dest, expectedOut: Number(tq.expected_amount_out) / 1e8, quote: tq };
+    return { ...ch, source: "thorchain", from, to, dest, expectedOut: Number(fq.expected_amount_out) / 1e8, quote: fq };
   }
   throw new Error("This route can't be used without a wallet.");
 }
@@ -71,8 +93,15 @@ export async function openLimitChannel({ src, from, to, amount, price, dest, ref
   const memo = withTtl(q.memo, thorTtlBlocks(ttlMs));
   memoHasDest(memo, dest);
   const ch = sane(await createDepositChannel({ asset: from.id, memo, amount, dest }));
+  // Same amount rounding as wallet-free swaps: never ask for a very different amount than the user entered
+  const asked = Number(amount), need = Number(ch.amount);
+  if (!(need > 0) || need > asked * 1.25) {
+    const e = new Error(`THORChain needs ${fmt8(need)} ${from.symbol} for this order (it rounds the amount to tag your deposit). Enter ${fmt8(need)} ${from.symbol}, or pick another route.`);
+    e.suggestAmount = need;
+    throw e;
+  }
   await verifyThorAddress({ chain: from.chain, address: ch.address });
-  return { ...ch, source: "thorchain" };
+  return { ...ch, source: "thorchain", ...(need > asked * 1.005 ? { adjustedFrom: String(amount) } : {}) };
 }
 
 // THORChain/Maya swap with a wallet: prepare and verify the instruction to be signed.
