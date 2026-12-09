@@ -13,8 +13,8 @@ const mock = (handler) => vi.stubGlobal('fetch', async (url, opt = {}) => {
   return { ok: true, status: 200, json: async () => handler(String(url), body) };
 });
 const near = (echo) => mock((u, b) => u.endsWith('/v0/tokens') ? TOK : {
-  quote: { depositAddress: 'bc1qdeposit', amountOutFormatted: '1', amountInFormatted: '0.01', amountOut: '1000000000000000000' },
-  quoteRequest: echo(b),
+  quote: { depositAddress: 'bc1qdeposit', amountOutFormatted: '1', amountInFormatted: '0.01', amountOut: '1000000000000000000', minAmountOut: '990000000000000000' },
+  quoteRequest: echo(b && { appFees: [], ...b }),
 });
 const swap = () => nearOpen({ from: BTC, to: ETH, amount: '0.01', dest: U, refundAddr: R, slippageBps: 100 });
 beforeEach(() => vi.unstubAllGlobals());
@@ -65,4 +65,21 @@ describe('Houdini private swap', () => {
   test('other recipient is blocked', async () => { order({ receiverAddress: '0xEVIL' }); await expect(open()).rejects.toThrow(/Security/); });
   test('a different amount to send is blocked', async () => { order({ receiverAddress: U, inAmount: 10 }); await expect(houdiniOpen({ quote: { quoteId: 'q', amountIn: 1, amountOut: 1 }, dest: U })).rejects.toThrow(/Security/); });
   test('a missing amount to send is blocked', async () => { order({ receiverAddress: U, inAmount: undefined }); await expect(houdiniOpen({ quote: { quoteId: 'q', amountIn: 1, amountOut: 1 }, dest: U })).rejects.toThrow(/Security/); });
+});
+
+describe('NEAR Intents swap terms (December 2026 review)', () => {
+  test('larger slippage is blocked', async () => { near((b) => ({ ...b, slippageTolerance: 5000 })); await expect(swap()).rejects.toThrow(/terms/); });
+  test('other amount is blocked', async () => { near((b) => ({ ...b, amount: '999' })); await expect(swap()).rejects.toThrow(/terms/); });
+  test('exact-output swap is blocked', async () => { near((b) => ({ ...b, swapType: 'EXACT_OUTPUT' })); await expect(swap()).rejects.toThrow(/terms/); });
+  test('refund kept inside NEAR is blocked', async () => { near((b) => ({ ...b, refundType: 'INTENTS' })); await expect(swap()).rejects.toThrow(/terms/); });
+  test('added app fee is blocked', async () => { near((b) => ({ ...b, appFees: [{ recipient: 'evil.near', fee: 100 }] })); await expect(swap()).rejects.toThrow(/terms/); });
+  test('missing app fee list is blocked', async () => { near((b) => { const { appFees, ...x } = b; return x; }); await expect(swap()).rejects.toThrow(/terms/); });
+  test('low minimum payout is blocked', async () => {
+    mock((u, b) => u.endsWith('/v0/tokens') ? TOK : { quote: { depositAddress: 'bc1qdeposit', amountOutFormatted: '1', amountInFormatted: '0.01', amountOut: '1000000000000000000', minAmountOut: '500000000000000000' }, quoteRequest: { appFees: [], ...b } });
+    await expect(swap()).rejects.toThrow(/minimum payout/);
+  });
+  test('missing minimum payout is blocked', async () => {
+    mock((u, b) => u.endsWith('/v0/tokens') ? TOK : { quote: { depositAddress: 'bc1qdeposit', amountOutFormatted: '1', amountInFormatted: '0.01', amountOut: '1000000000000000000' }, quoteRequest: { appFees: [], ...b } });
+    await expect(swap()).rejects.toThrow(/minimum payout/);
+  });
 });

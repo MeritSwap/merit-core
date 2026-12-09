@@ -11,7 +11,7 @@ Please report privately first and give us time to fix before publishing:
 - Email: the address on https://meritswap.com/security, subject "Security"
 
 Include the steps to reproduce and what an attacker would gain. We reply within 72 hours.
-Qualifying reports are eligible for the bug bounty described on https://meritswap.com/security.
+There is no paid bug bounty at the moment.
 
 ## In scope
 

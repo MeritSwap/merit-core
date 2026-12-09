@@ -138,6 +138,17 @@ export async function nearOpen({ from, to, amount, dest, refundAddr, slippageBps
   // Fails closed: a missing confidentiality field is a failure, not a pass.
   if (confidential && qr0.confidentiality !== "basic")
     throw new Error("NEAR didn't confirm the confidential route. Nothing was sent. Try again.");
+  // The swap terms must be the ones we asked for: same amount, same slippage, a normal exact-input swap, and
+  // refunds/payouts on the chains we chose. A larger slippage would let the swap pay much less than shown.
+  if (qr0.swapType !== "EXACT_INPUT" || String(qr0.amount) !== toBase(amount, fa.decimals).toString()
+    || Number(qr0.slippageTolerance) !== Number(slippageBps) || qr0.depositType !== "ORIGIN_CHAIN"
+    || qr0.recipientType !== "DESTINATION_CHAIN" || qr0.refundType !== (refundAddr ? "ORIGIN_CHAIN" : "INTENTS")
+    || !Array.isArray(qr0.appFees) || qr0.appFees.length > 0)
+    throw new Error("Security check failed: the swap terms don't match what you confirmed. Nothing was sent.");
+  // The guaranteed minimum must fit the slippage the user set (fail closed if NEAR doesn't say)
+  const minOut = Number(q.minAmountOut), out = Number(q.amountOut);
+  if (!(out > 0) || !(minOut > 0) || minOut < out * (1 - slippageBps / 10000) * 0.999)
+    throw new Error("Security check failed: the swap's minimum payout is lower than you set. Nothing was sent.");
   const { toDataURL } = await import("qrcode");
   const qr = await toDataURL(q.depositAddress, { margin: 1, width: 240 });
   const now = Date.now();
@@ -228,6 +239,9 @@ export async function payOpen({ fa, ta, amountOut, to, refundAddr }) {
   if (r.refundTo !== (refundAddr || "intents.near")) fail("the refund address doesn't match yours");
   if (r.destinationAsset !== ta.assetId) fail("the coin being paid doesn't match the link");
   if (r.originAsset !== fa.assetId) fail("the coin you pay with doesn't match");
+  if (r.swapType !== "EXACT_OUTPUT" || String(r.amount) !== toBase(amountOut, ta.decimals).toString()) fail("the payment terms don't match the link");
+  if (r.recipientType !== "DESTINATION_CHAIN" || r.refundType !== (refundAddr ? "ORIGIN_CHAIN" : "INTENTS")) fail("the payment terms don't match the link");
+  if (!Array.isArray(r.appFees) || r.appFees.length > 0) fail("the payment adds an unexpected fee");
   if (BigInt(q.amountOut || 0) < toBase(amountOut, ta.decimals)) fail("the amount the recipient gets is lower than requested");
   if (!q.depositAddress) throw new Error("NEAR Intents didn't return a deposit address. Try again.");
   const { toDataURL } = await import("qrcode");

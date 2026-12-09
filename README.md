@@ -109,7 +109,7 @@ challenged. `FILES.sha256` identifies each release.
 
 If you find a way these checks can be bypassed, please report it privately first:
 Telegram **@meritswap_support** (the only official support account), subject "Security".
-See [meritswap.com/security](https://meritswap.com/security) for scope and the bug bounty.
+See [meritswap.com/security](https://meritswap.com/security) for scope.
 
 The only official site is **https://meritswap.com**. Any other domain using this code is not Merit.
 
