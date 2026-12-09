@@ -1,3 +1,4 @@
+import { sameAddr } from "./address";
 import { CONFIG } from "../config";
 
 // Layerswap (v2 API): a bridge with deposit addresses. The user sends the amount to the address Layerswap provides,
@@ -132,9 +133,12 @@ export async function layerswapOpen({ from, to, amount, dest, refundAddr, slippa
   const sw = d?.swap || {}, q = d?.quote || {};
   const act = (d?.deposit_actions || []).find((a) => a.to_address) || {};
   // Security: is the swap for the recipient, networks and amount we asked for?
-  const same = (a, b) => String(a || "").toLowerCase() === String(b || "").toLowerCase();
-  if (!same(sw.destination_address, dest)) throw new Error("Security check failed: the swap's recipient doesn't match yours. Nothing was sent.");
+  if (!sameAddr(sw.destination_address, dest)) throw new Error("Security check failed: the swap's recipient doesn't match yours. Nothing was sent.");
   if (sw.source_network?.name !== f.network || sw.destination_network?.name !== t.network) throw new Error("Security check failed: the swap's networks don't match. Nothing was sent.");
+  // Payout token: same symbol, and for a token the same contract (a symbol alone can be reused by another token)
+  const dtok = sw.destination_token || {}, dt = dtok.symbol ?? (typeof sw.destination_token === "string" ? sw.destination_token : "");
+  const dc = String(dtok.contract || "").toLowerCase(), wantC = String(to.address || "").toLowerCase();
+  if (!dt || dt !== t.token || (wantC ? dc !== wantC : !!dc)) throw new Error("Security check failed: the swap's payout token doesn't match. Nothing was sent.");
   if (!act.network?.name || act.network.name !== f.network) throw new Error("Security check failed: the deposit network doesn't match. Nothing was sent.");
   if (!act.token?.symbol || act.token.symbol !== f.token) throw new Error("Security check failed: the deposit token doesn't match. Nothing was sent.");
   const want = Number(amount), got = Number(act.amount ?? sw.requested_amount);

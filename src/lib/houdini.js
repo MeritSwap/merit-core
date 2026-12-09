@@ -1,6 +1,7 @@
 // Houdini (Private swap): a private route through two separate exchanges.
 // Requests go through the /api/houdini proxy; the key and Houdini's mandatory compliance headers
 // (IP, browser, time zone) are added on the server. Merit stores none of them.
+import { sameAddr } from "./address";
 import { sameAmount } from "./guard";
 const API = "/api/houdini/v2";
 
@@ -87,7 +88,7 @@ export async function houdiniOpen({ quote, dest, refundAddr }) {
   const o = await call("exchanges", { quoteId: quote.quoteId, addressTo: dest, ...(refundAddr ? { refundAddress: refundAddr } : {}) });
   if (!o.houdiniId || !o.depositAddress) throw new Error("Houdini didn't return a deposit address. Nothing was sent. Try again.");
   // Fail closed: an order without a recipient in the answer can't be checked, so it isn't used.
-  if (!o.receiverAddress || String(o.receiverAddress).toLowerCase() !== String(dest).toLowerCase())
+  if (!sameAddr(o.receiverAddress, dest))
     throw new Error("Security check failed: the order's recipient doesn't match your address. Nothing was sent.");
   // The amount to send must be the amount the user confirmed (fails closed if missing)
   sameAmount({ amount: o.inAmount }, quote.amountIn);

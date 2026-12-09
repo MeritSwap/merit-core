@@ -27,15 +27,30 @@ export function parseTrack(str) {
   } catch { return null }
 }
 
-// The same swap always gets the same short code (source + deposit address → SHA-256 → 24 characters).
-// len=16: legacy format (to find an older record already opened for that swap)
-export async function idFor(o, len = 24) {
-  const h = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`${o.s || 'thorchain'}:${o.a}:${o.i || ''}`)))
+const b62 = (h, len) => {
   let n = 0n
   for (const b of h.slice(0, len === 16 ? 12 : 18)) n = (n << 8n) | BigInt(b)
   let s = ''
   for (let i = 0; i < len; i++) { s += B62[Number(n % 62n)]; n /= 62n }
   return s
+}
+// Legacy short code (source + deposit address + id → SHA-256). Only used to find records made before the keyed
+// codes below. It is NOT unique for THORChain wallet-free swaps (they share the vault address and have no id).
+export async function idFor(o, len = 24) {
+  return b62(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`${o.s || 'thorchain'}:${o.a}:${o.i || ''}`))), len)
+}
+// Current short code: a keyed hash (HMAC) of the swap's own details. The same swap always gets the same code,
+// two swaps sharing a deposit address get different codes, and nobody without the server key can work out a
+// code from public on-chain data to read someone else's tracking record.
+const trackKey = (env) => env.TRACK_SECRET || env.ORDER_CANCEL_SECRET || env.NEAR_INTENTS_JWT || env.ADMIN_KEY || ''
+// The fields that make a swap unique (also used to check that a stored record is this same swap)
+export const swapKey = (o) => JSON.stringify([o.s || 'thorchain', o.a, o.i || '', o.m || '', String(o.n ?? ''), o.d, o.c || 0, o.w ? o.h || '' : ''])
+export async function keyedId(o, env) {
+  const msg = new TextEncoder().encode(swapKey(o))
+  const secret = trackKey(env)
+  if (!secret) return b62(new Uint8Array(await crypto.subtle.digest('SHA-256', msg)), 24)
+  const k = await crypto.subtle.importKey('raw', new TextEncoder().encode(`track:${secret}`), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign'])
+  return b62(new Uint8Array(await crypto.subtle.sign('HMAC', k, msg)), 24)
 }
 
 // Simple per-IP per-minute limit (each Cloudflare server keeps its own counter)

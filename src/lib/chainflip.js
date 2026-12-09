@@ -1,3 +1,4 @@
+import { sameAddr } from "./address";
 import { CONFIG } from "../config";
 
 // Chainflip: wallet-free "deposit channel" swaps. The official SDK is loaded on first use (so it doesn't slow down page load).
@@ -112,8 +113,9 @@ export async function cfOpenChannel({ quote, destAddress, refundAddress, slippag
   });
   // Security: was the channel opened for our recipient address?
   if (!r?.depositAddress) throw new Error("Chainflip didn't return a deposit address. Try again.");
-  // Fail closed: a channel without a recipient in the answer can't be checked, so it isn't used.
-  if (!r.destAddress || String(r.destAddress).toLowerCase() !== String(destAddress).toLowerCase()) throw new Error("Security check failed: the channel's recipient doesn't match yours. Nothing was sent.");
+  // The SDK's answer repeats our own request, so it proves nothing. The channel is read back from Chainflip
+  // and must pay our recipient, refund to our address and swap the picked coins. Fail closed if it can't be read.
+  await cfCheckChannel(s, r, { quote, destAddress, refundAddress, slippageBps });
   const { toDataURL } = await import("qrcode");
   const qr = await toDataURL(r.depositAddress, { margin: 1, width: 240 });
   const now = Date.now();
@@ -128,6 +130,31 @@ export async function cfOpenChannel({ quote, destAddress, refundAddress, slippag
     expiresAt: Math.min(chExpiry, now + 30 * 60_000),
     createdAt: now,
   };
+}
+
+const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
+export async function cfCheckChannel(s, r, { quote, destAddress, refundAddress, slippageBps }, tries = 8, wait = 2500) {
+  let st = null;
+  for (let i = 0; i < tries && !st?.depositChannel; i++) {
+    if (i) await sleep(wait);
+    st = await s.getStatusV2({ id: r.depositChannelId }).catch(() => null);
+  }
+  const bad = (why) => new Error(`Security check failed: ${why}. Nothing was sent.`);
+  const dc = st?.depositChannel;
+  if (!dc) throw bad("Chainflip couldn't confirm the new channel");
+  if (!sameAddr(dc.depositAddress, r.depositAddress)) throw bad("the channel's deposit address doesn't match");
+  if (!sameAddr(st.destAddress, destAddress)) throw bad("the channel's recipient doesn't match yours");
+  const fok = st.fillOrKillParams || dc.fillOrKillParams;
+  if (!sameAddr(fok?.refundAddress, refundAddress)) throw bad("the channel's refund address doesn't match yours");
+  const q = quote.raw || {};
+  const up = (x) => String(x ?? "").toUpperCase();
+  if (up(st.srcAsset) !== up(q.srcAsset?.asset) || up(st.srcChain) !== up(q.srcAsset?.chain)
+    || up(st.destAsset) !== up(q.destAsset?.asset) || up(st.destChain) !== up(q.destAsset?.chain)) throw bad("the channel swaps different coins");
+  // Price protection: the channel's minimum price must not be lower than the quote minus the user's slippage
+  const rate = (Number(quote.expected_amount_out) / 1e8) / (Number(q.depositAmount) / 10 ** Number(quote.srcDecimals));
+  const minPrice = Number(fok?.minPrice);
+  if (rate > 0 && !(minPrice >= rate * (1 - slippageBps / 10000) * 0.98)) throw bad("the channel's price protection is lower than you set");
+  return st;
 }
 
 // Status: converted to the { status, type, in, out } format the UI expects; null if no deposit

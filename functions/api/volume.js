@@ -35,7 +35,8 @@ export async function onRequestGet({ request, env, waitUntil }) {
   for (const k of keys) {
     const m = k.metadata
     if (!m || !m.done || m.dup || m.done < start || m.done >= end) continue
-    const usd = Math.min(Math.max(Number(m.usd) || Number(m.u) || 0, 0), 5_000_000)
+    // Only the USD value the route itself reported (m.u comes from the browser and is never counted)
+    const usd = Math.min(Math.max(Number(m.usd) || 0, 0), 5_000_000)
     const c = CHAIN[m.fc] || 'other'
     chains[c] = Math.round(((chains[c] || 0) + usd) * 100) / 100
     volume += usd; swaps++

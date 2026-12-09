@@ -11,7 +11,17 @@ import { bobOpen } from "./bob";
 import { layerswapOpen } from "./layerswap";
 import { cfQuote, cfOpenChannel } from "./chainflip";
 import { thorLimitQuote, withTtl, thorTtlBlocks, nearLimitOpen } from "./limit";
-import { saneDeposit, sameAmount, memoHasDest, memoLimit, notWorse, minOutNotWorse } from "./guard";
+import { saneDeposit, sameAmount, memoHasDest, memoAssetOk, memoLimit, notWorse, minOutNotWorse } from "./guard";
+
+// The memo registered with THORChain's wallet-free service is the one that really runs: it must pay the user,
+// buy the picked coin, add no fee and keep at least the minimum payout we set.
+function checkRegistered(ch, to, dest, minLim) {
+  memoHasDest(ch.memo, dest);
+  memoAssetOk(ch.memo, to.id);
+  const lim = memoLimit(ch.memo);
+  if (!(minLim > 0) || !(lim >= minLim * 0.999) || lim > minLim * 1.001) throw new Error("Security check failed: the swap's minimum payout changed. Nothing was sent.");
+  return ch;
+}
 
 const isPaused = (pause, src) => !!(pause?.paused || pause?.sources?.includes(src));
 const fmt8 = (v) => Number(v || 0).toLocaleString("en-US", { maximumFractionDigits: 8 });
@@ -54,13 +64,15 @@ export async function openChannel({ src, amt, q, from, to, dest, refundAddr, sli
     const tq = await fetchQuote({ from: from.id, to: to.id, amount1e8: Math.round(Number(amt) * 1e8), destination: dest, interval: q?.streamInterval || 1 });
     if (!tq.memo) throw new Error("Quote is missing swap instructions. Try again.");
     memoHasDest(tq.memo, dest);
+    memoAssetOk(tq.memo, to.id);
     // The fresh quote must not be below the minimum the user confirmed (same rule as every other route)
     notWorse({ expectedOut: Number(tq.expected_amount_out) / 1e8 }, q, slippage);
     if ((tq.fees?.slippage_bps || 0) > slippage) throw new Error("Price moved: impact is now above your max slippage. Lower the amount or raise max slippage.");
     // Minimum to receive: expected output minus slippage. If it falls below, THORChain refunds the swap.
-    let memo = withLimit(tq.memo, Number(tq.expected_amount_out) * (1 - slippage / 10000));
+    let minLim = Number(tq.expected_amount_out) * (1 - slippage / 10000);
+    let memo = withLimit(tq.memo, minLim);
     memoHasDest(memo, dest); // the rewritten memo is checked again before it is used
-    let ch = sane(await createDepositChannel({ asset: from.id, memo, amount: amt, dest }));
+    let ch = checkRegistered(sane(await createDepositChannel({ asset: from.id, memo, amount: amt, dest })), to, dest, minLim);
     let fq = tq;
     // Wallet-free deposits carry a swap reference in the last digits of the amount, so THORChain rounds the
     // amount to send (on BTC up to ~0.001 above what was entered). The user must never be asked for a very
@@ -77,9 +89,12 @@ export async function openChannel({ src, amt, q, from, to, dest, refundAddr, sli
       fq = await fetchQuote({ from: from.id, to: to.id, amount1e8: Math.round(need * 1e8), destination: dest, interval: q?.streamInterval || 1 });
       if (!fq.memo) throw new Error("Quote is missing swap instructions. Try again.");
       memoHasDest(fq.memo, dest);
+      memoAssetOk(fq.memo, to.id);
+      notWorse({ expectedOut: Number(fq.expected_amount_out) / 1e8 }, q, slippage);
       if ((fq.fees?.slippage_bps || 0) > slippage) throw new Error("Price moved: impact is now above your max slippage. Lower the amount or raise max slippage.");
-      memo = withLimit(fq.memo, Number(fq.expected_amount_out) * (1 - slippage / 10000));
-      ch = sane(await createDepositChannel({ asset: from.id, memo, amount: need, dest }));
+      minLim = Number(fq.expected_amount_out) * (1 - slippage / 10000);
+      memo = withLimit(fq.memo, minLim);
+      ch = checkRegistered(sane(await createDepositChannel({ asset: from.id, memo, amount: need, dest })), to, dest, minLim);
       if (Number(ch.amount) > need * 1.25) throw new Error("Couldn't calculate the deposit amount. Try again.");
       ch = { ...ch, adjustedFrom: String(amt) };
     }
@@ -99,10 +114,11 @@ export async function openLimitChannel({ src, from, to, amount, price, dest, ref
   const q = await thorLimitQuote({ from, to, amount, price, dest });
   const memo = withTtl(q.memo, thorTtlBlocks(ttlMs));
   memoHasDest(memo, dest);
+  memoAssetOk(memo, to.id);
   // The order's minimum payout (LIM) must be the target the user set, never lower
   const lim = memoLimit(memo);
   if (!(q.target > 0) || !(lim >= q.target * 0.999)) throw new Error("Security check failed: the order's price doesn't match your target. Nothing was sent.");
-  const ch = sane(await createDepositChannel({ asset: from.id, memo, amount, dest }));
+  const ch = checkRegistered(sane(await createDepositChannel({ asset: from.id, memo, amount, dest })), to, dest, q.target);
   // Same amount rounding as wallet-free swaps: never ask for a very different amount than the user entered
   const asked = Number(amount), need = Number(ch.amount);
   if (!(need > 0) || need > asked * 1.25) {
@@ -123,11 +139,13 @@ export async function prepareWalletSwap({ from, to, amount, dest, slippage, isMa
     : await fetchQuote({ from: from.id, to: to.id, amount1e8: Math.round(Number(amount) * 1e8), destination: dest, interval });
   if (!q.memo || !q.inbound_address) throw new Error("Quote is missing swap instructions. Try again.");
   memoHasDest(q.memo, dest);
+  memoAssetOk(q.memo, to.id, { maya: isMaya });
   // Do the address and router the wallet will use belong to the active vault according to two independent sources?
   await (isMaya ? verifyMayaAddress : verifyThorAddress)({ chain: from.chain, address: q.inbound_address, router: q.router });
   if ((q.fees?.slippage_bps || 0) > slippage) throw new Error("Price moved: impact is now above your max slippage. Lower the amount or raise max slippage.");
   const lim = withLimit(q.memo, Number(q.expected_amount_out) * (1 - slippage / 10000));
   const memo = isMaya ? lim : fitMemo(lim, from.chain);
   memoHasDest(memo, dest); // the memo the wallet will sign is checked again after it was rewritten
+  memoAssetOk(memo, to.id, { maya: isMaya });
   return { q, memo };
 }

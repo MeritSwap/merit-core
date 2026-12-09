@@ -15,7 +15,7 @@ describe('accepts real swap memos', () => {
   test('short asset, lowercase address', () => ok(`=:e:${U.toLowerCase()}:12345/3/0`, U));
   test('SWAP prefix', () => ok(`SWAP:BTC.BTC:${BTC}:0`, BTC));
   test('limit swap =<', () => ok(`=<:ETH.ETH:${U}:100/14400/0`, U));
-  test('dest/refund form', () => ok(`=:BTC.BTC:${BTC}/${U}:0/1/0`, BTC));
+  test('a refund part inside the memo is refused', () => bad(`=:BTC.BTC:${BTC}/${U}:0/1/0`, BTC));
   test('BCH with cashaddr prefix', () => ok(`=:BCH.BCH:${BCH}:0/1/0`, BCH));
   test('BCH prefix only in the typed address', () => ok(`=:BCH.BCH:${BCH.slice(12)}:0/1/0`, BCH));
 });

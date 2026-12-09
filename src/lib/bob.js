@@ -1,3 +1,4 @@
+import { sameAddr } from "./address";
 import { CONFIG } from "../config";
 
 // BOB Gateway: native BTC → EVM tokens (wallet-free). The user sends BTC to the address Gateway provides,
@@ -128,7 +129,7 @@ export async function bobOpen({ from, to, amount, dest, refundAddr, slippageBps 
   try { q = await call(`v4/get-quote?${params({ to, amount, dest, refundAddr, slippageBps })}`); } catch (e) { throw friendly(e); }
   const { o, dec } = read(q, to);
   // Security: is the quote for the recipient/amount we asked for?
-  if (String(o.recipient || "").toLowerCase() !== dest.toLowerCase()) throw new Error("Security check failed: the quote's recipient doesn't match yours. Nothing was sent.");
+  if (!sameAddr(o.recipient, dest)) throw new Error("Security check failed: the quote's recipient doesn't match yours. Nothing was sent.");
   if (String(o.inputAmount?.amount) !== sats(amount)) throw new Error("Security check failed: the quote amount doesn't match. Nothing was sent.");
   let order;
   try { order = await call("v4/create-order", { onramp: o }); } catch (e) { throw friendly(e); }

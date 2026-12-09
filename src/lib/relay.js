@@ -1,4 +1,5 @@
 import { CONFIG } from "../config";
+import { sameAddr } from "./address";
 
 // Relay: wallet-free bridge/swap with a deposit address (useDepositAddress). Between EVM and Solana within seconds.
 // Requests go through the /api/relay proxy; the key (x-api-key) is added on the server.
@@ -152,8 +153,14 @@ export async function relayOpen({ from, to, amount, dest, refundAddr, gas }) {
   if (!address) throw new Error("Relay didn't return a deposit address. Try again.");
   // Security: is the quote for our recipient address?
   // Fail closed: a quote without a recipient can't be checked, so it isn't used.
-  const rcp = q.details?.recipient;
-  if (!rcp || String(rcp).toLowerCase() !== String(dest).toLowerCase()) throw new Error("Security check failed: the quote's recipient doesn't match yours. Nothing was sent.");
+  const d = q.details || {};
+  if (!sameAddr(d.recipient, dest)) throw new Error("Security check failed: the quote's recipient doesn't match yours. Nothing was sent.");
+  // The quote must be for the coins and networks the user picked (fail closed if Relay doesn't say)
+  const cur = (x) => x?.currency || {};
+  const same = (c, want) => Number(c.chainId) === Number(want.chainId) && String(c.address || "").toLowerCase() === String(want.address || "").toLowerCase();
+  if (!same(cur(d.currencyIn), fa) || !same(cur(d.currencyOut), ta)) throw new Error("Security check failed: the quote is for a different coin or network. Nothing was sent.");
+  // The amount to send comes from Relay's answer only; sameAmount() then compares it with what the user confirmed
+  if (!(Number(d.currencyIn?.amountFormatted) > 0)) throw new Error("Security check failed: Relay didn't confirm the amount to send. Nothing was sent.");
   // If gas was requested it must really be in the quote (otherwise the user ends up without gas)
   if (gas && !q.details?.currencyGasTopup) throw new Error("Relay couldn't add gas to this swap. Nothing was sent. Turn off \"Arrive with gas\" and try again.");
   const { toDataURL } = await import("qrcode");
@@ -164,7 +171,7 @@ export async function relayOpen({ from, to, amount, dest, refundAddr, gas }) {
     gasTopup: gasOf(q.details),
     id: q.requestId || address,
     address,
-    amount: q.details?.currencyIn?.amountFormatted || String(amount),
+    amount: String(d.currencyIn.amountFormatted),
     qr,
     // The price changes over time; shown to the user for at most 30 min
     expiresAt: now + 30 * 60_000,
@@ -174,10 +181,11 @@ export async function relayOpen({ from, to, amount, dest, refundAddr, gas }) {
 }
 
 // Status: requests from the same deposit address -> { status, type, in, out, explorer, outAmount }; null if no deposit
-export async function relayStatus(depositAddress, to) {
+export async function relayStatus(depositAddress, to, dest) {
   const j = await call(`requests/v3?depositAddress=${encodeURIComponent(depositAddress)}`);
   // Security: if Relay ignores the filter, someone else's swap must not count as "completed"
-  const r = (j.requests || []).find((x) => !x.depositAddress || String(x.depositAddress).toLowerCase() === String(depositAddress).toLowerCase());
+  // An entry must name this deposit address. One without it counts only if it also pays our recipient.
+  const r = (j.requests || []).find((x) => x.depositAddress ? sameAddr(x.depositAddress, depositAddress) : !!dest && sameAddr(x.recipient, dest));
   if (!r || r.status === "waiting") return null;
   const success = r.status === "success";
   const refund = r.status === "refund" || r.status === "refunded" || r.status === "failure";

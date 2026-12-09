@@ -154,3 +154,15 @@ export function isValidAddress(chain, address) {
   if (!rule) return false; // unknown chain: rejected, not waved through
   try { return !!test(rule, a); } catch { return false; }
 }
+
+// Are two addresses the same recipient? Exact match, except for formats that are case-insensitive by design:
+// EVM hex (0x...), bech32/bech32m (bc1, ltc1, thor1, cosmos1, u1...) and CashAddr. A base58 address
+// (Solana, Tron, XRP, BTC legacy...) differs if the case differs, so those are compared exactly.
+const noBch = (s) => String(s || "").trim().replace(/^bitcoincash:/i, "");
+const caseless = (s) => EVM.test(s) || !!bech32decode(s, Infinity) || (/^[qp]/i.test(s) && cashaddrOk(s));
+export function sameAddr(a, b) {
+  const x = noBch(a), y = noBch(b);
+  if (!x || !y) return false;
+  if (x === y) return true;
+  return x.toLowerCase() === y.toLowerCase() && caseless(x) && caseless(y);
+}
