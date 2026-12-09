@@ -60,9 +60,9 @@ export const thorTtlBlocks = (ms) => Math.min(THOR_MAX_TTL, Math.round(ms / 1000
 
 // ---------------- NEAR Intents ----------------
 
-async function orders(path, body) {
+async function orders(path, body, extra = {}) {
   const r = await fetch(`${CONFIG.NEAR_API}${path}`, body
-    ? { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }
+    ? { method: "POST", headers: { "content-type": "application/json", ...extra }, body: JSON.stringify(body) }
     : { method: path.endsWith("/cancel") ? "POST" : "GET" });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) {
@@ -108,6 +108,15 @@ export async function nearLimitOpen({ from, to, amount, price, dest, refundAddr,
   if (!j.data?.id || !a.depositAddress) throw new Error("NEAR Intents didn't return a deposit address. Try again.");
   // Was the order opened for our addresses?
   if (a.recipient !== dest || a.refundTo !== refundAddr) throw new Error("Security check failed: the order doesn't match your addresses. Nothing was sent.");
+  // The order's terms must be the ones the user set: assets, side, quantity and price
+  const samePrice = Math.abs(Number(a.price) - Number(ps)) <= Number(ps) * 1e-9;
+  let sameQty = false;
+  try { sameQty = BigInt(a.quantity) === toBase(amount, fa.decimals); } catch { /* missing or not a number */ }
+  if (a.baseAsset !== fa.assetId || a.quoteAsset !== ta.assetId || a.side !== "SELL" || a.orderType !== "LIMIT" || !sameQty || !samePrice)
+    throw new Error("Security check failed: the order's terms don't match what you set. Nothing was sent.");
+  // Limit orders are always requested as confidential; NEAR always returns the field (required in its schema), so a
+  // missing or different value fails closed.
+  if (a.confidentiality !== "basic") throw new Error("NEAR didn't confirm the confidential route. Nothing was sent. Try again.");
   const { toDataURL } = await import("qrcode");
   const qr = await toDataURL(a.depositAddress, { margin: 1, width: 240 });
   const now = Date.now();
@@ -120,6 +129,8 @@ export async function nearLimitOpen({ from, to, amount, price, dest, refundAddr,
     expiresAt: Math.min(orderExpiresAt, now + 30 * 60_000), createdAt: now,
     expectedOut: Number(amount) * Number(price),
     limit: { price: Number(price), orderExpiresAt },
+    // Only this browser can cancel the order: the server signs the order id at creation (not part of tracking links)
+    cancelToken: j.meta?.meritCancel || "",
   };
 }
 
@@ -145,6 +156,8 @@ export async function nearLimitStatus(id) {
   };
 }
 
-export async function nearLimitCancel(id) {
-  await orders(`/v0/orders/${encodeURIComponent(id)}/cancel`, {});
+// cancelToken: given by the server when the order was placed (kept only in that browser). Without it the server refuses.
+export async function nearLimitCancel(id, cancelToken) {
+  if (!cancelToken) throw new Error("This order can only be canceled from the browser it was placed in.");
+  await orders(`/v0/orders/${encodeURIComponent(id)}/cancel`, {}, { "x-merit-cancel": cancelToken });
 }

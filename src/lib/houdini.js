@@ -1,6 +1,7 @@
 // Houdini (Private swap): a private route through two separate exchanges.
 // Requests go through the /api/houdini proxy; the key and Houdini's mandatory compliance headers
 // (IP, browser, time zone) are added on the server. Merit stores none of them.
+import { sameAmount } from "./guard";
 const API = "/api/houdini/v2";
 
 const tz = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"; } catch { return "UTC"; } };
@@ -43,7 +44,9 @@ export function houdiniToken(a) {
       const list = j.tokens || [];
       const t = a.address
         ? list.find((x) => (x.address || "").toLowerCase() === a.address.toLowerCase())
-        : list.find((x) => !x.address) || list[0];
+        // Native coin: the entry without a contract address and with the same symbol. No fallback to another entry
+        // (a wrong token would be quoted and the deposit would not match).
+        : list.find((x) => !x.address && String(x.symbol || "").toUpperCase() === String(a.symbol).toUpperCase());
       return t && t.enabled !== false ? { id: t.id, decimals: t.decimals, memoNeeded: !!t.chainData?.memoNeeded, explorer: t.chainData?.explorerUrl || "" } : null;
     }).catch((e) => { cache.delete(a.id); throw e; }));
   }
@@ -86,6 +89,8 @@ export async function houdiniOpen({ quote, dest, refundAddr }) {
   // Fail closed: an order without a recipient in the answer can't be checked, so it isn't used.
   if (!o.receiverAddress || String(o.receiverAddress).toLowerCase() !== String(dest).toLowerCase())
     throw new Error("Security check failed: the order's recipient doesn't match your address. Nothing was sent.");
+  // The amount to send must be the amount the user confirmed (fails closed if missing)
+  sameAmount({ amount: o.inAmount }, quote.amountIn);
   const { toDataURL } = await import("qrcode");
   const qr = await toDataURL(o.depositAddress, { margin: 1, width: 240 });
   const now = Date.now();

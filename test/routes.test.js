@@ -1,6 +1,7 @@
 // Route answers are checked field by field and every check fails closed: a missing field is a failure.
 import { describe, test, expect, beforeEach, vi } from 'vitest';
 import { nearOpen, payOpen } from '../src/lib/near.js';
+import { nearLimitOpen } from '../src/lib/limit.js';
 import { houdiniOpen } from '../src/lib/houdini.js';
 
 const U = '0x86d526d6624AbC0178cF7296cD538Ecc080A95F1';
@@ -27,6 +28,29 @@ describe('NEAR Intents swap', () => {
   test('other destination asset is blocked', async () => { near((b) => ({ ...b, destinationAsset: 'nep141:other' })); await expect(swap()).rejects.toThrow(/Security/); });
 });
 
+describe('NEAR Confidential swap', () => {
+  const conf = () => nearOpen({ from: BTC, to: ETH, amount: '0.01', dest: U, refundAddr: R, slippageBps: 100, confidential: true });
+  test('confirmed confidential passes', async () => { near((b) => b); await expect(conf()).resolves.toMatchObject({ address: 'bc1qdeposit' }); });
+  test('missing confidentiality is blocked', async () => { near((b) => ({ ...b, confidentiality: undefined })); await expect(conf()).rejects.toThrow(/confidential/); });
+  test('public instead of confidential is blocked', async () => { near((b) => ({ ...b, confidentiality: 'public' })); await expect(conf()).rejects.toThrow(/confidential/); });
+});
+
+describe('NEAR limit order', () => {
+  const order = (attrs) => mock((u, b) => u.endsWith('/v0/tokens') ? TOK : { data: { id: 'order_abc123', attributes: { depositAddress: 'bc1qdeposit', ...attrs(b.data.attributes) } } });
+  const open = () => nearLimitOpen({ from: ETH, to: BTC, amount: '1', price: '0.03', dest: R, refundAddr: U, ttlMs: 864e5 });
+  test('full echo passes', async () => { order((a) => a); await expect(open()).resolves.toMatchObject({ address: 'bc1qdeposit' }); });
+  test('missing confidentiality is blocked', async () => { order((a) => ({ ...a, confidentiality: undefined })); await expect(open()).rejects.toThrow(/confidential/); });
+  test('other recipient is blocked', async () => { order((a) => ({ ...a, recipient: 'bc1qevil' })); await expect(open()).rejects.toThrow(/Security/); });
+  test('lower price is blocked', async () => { order((a) => ({ ...a, price: '0.01' })); await expect(open()).rejects.toThrow(/terms/); });
+  test('other quantity is blocked', async () => { order((a) => ({ ...a, quantity: '1' })); await expect(open()).rejects.toThrow(/terms/); });
+  test('other asset is blocked', async () => { order((a) => ({ ...a, quoteAsset: 'nep141:other' })); await expect(open()).rejects.toThrow(/terms/); });
+  test('missing price is blocked', async () => { order((a) => ({ ...a, price: undefined })); await expect(open()).rejects.toThrow(/terms/); });
+  test('the cancel token is kept for this browser', async () => {
+    mock((u, b) => u.endsWith('/v0/tokens') ? TOK : { data: { id: 'order_abc123', attributes: { depositAddress: 'bc1qdeposit', ...b.data.attributes } }, meta: { meritCancel: 'tok' } });
+    await expect(open()).resolves.toMatchObject({ cancelToken: 'tok' });
+  });
+});
+
 describe('NEAR pay link', () => {
   const pay = () => payOpen({ fa: TOK[0], ta: TOK[1], amountOut: '1', to: U, refundAddr: R });
   test('full echo passes', async () => { near((b) => b); await expect(pay()).resolves.toMatchObject({ address: 'bc1qdeposit' }); });
@@ -35,8 +59,10 @@ describe('NEAR pay link', () => {
 
 describe('Houdini private swap', () => {
   const order = (o) => mock(() => ({ houdiniId: 'h1', depositAddress: 'bc1qdeposit', inAmount: 1, outAmount: 1, expires: new Date(Date.now() + 6e5).toISOString(), ...o }));
-  const open = () => houdiniOpen({ quote: { quoteId: 'q', amountOut: 1 }, dest: U });
+  const open = () => houdiniOpen({ quote: { quoteId: 'q', amountIn: 1, amountOut: 1 }, dest: U });
   test('matching recipient passes', async () => { order({ receiverAddress: U }); await expect(open()).resolves.toMatchObject({ source: 'houdini' }); });
   test('missing recipient is blocked', async () => { order({}); await expect(open()).rejects.toThrow(/Security/); });
   test('other recipient is blocked', async () => { order({ receiverAddress: '0xEVIL' }); await expect(open()).rejects.toThrow(/Security/); });
+  test('a different amount to send is blocked', async () => { order({ receiverAddress: U, inAmount: 10 }); await expect(houdiniOpen({ quote: { quoteId: 'q', amountIn: 1, amountOut: 1 }, dest: U })).rejects.toThrow(/Security/); });
+  test('a missing amount to send is blocked', async () => { order({ receiverAddress: U, inAmount: undefined }); await expect(houdiniOpen({ quote: { quoteId: 'q', amountIn: 1, amountOut: 1 }, dest: U })).rejects.toThrow(/Security/); });
 });

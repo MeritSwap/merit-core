@@ -134,8 +134,9 @@ export async function nearOpen({ from, to, amount, dest, refundAddr, slippageBps
   if (qr0.recipient !== dest || qr0.refundTo !== (refundAddr || "intents.near")
     || qr0.originAsset !== fa.assetId || qr0.destinationAsset !== ta.assetId)
     throw new Error("Security check failed: the quote doesn't match your addresses. Nothing was sent.");
-  // If a private swap was requested, the quote must be private too (it must not silently fall back to a public swap)
-  if (confidential && qr0.confidentiality && qr0.confidentiality !== "basic")
+  // If a private swap was requested, the quote must be private too (it must not silently fall back to a public swap).
+  // Fails closed: a missing confidentiality field is a failure, not a pass.
+  if (confidential && qr0.confidentiality !== "basic")
     throw new Error("NEAR didn't confirm the confidential route. Nothing was sent. Try again.");
   const { toDataURL } = await import("qrcode");
   const qr = await toDataURL(q.depositAddress, { margin: 1, width: 240 });

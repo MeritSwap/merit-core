@@ -46,6 +46,11 @@ export function htmlSignature(html) {
   // Inline event handlers (onerror= and the like) are part of the signature too
   const handlers = html.match(/\son[a-z]+\s*=\s*["'][^"']*["']/gi) || [];
   for (const h of handlers) out.push(`handler:${sha256(h.trim())}`);
+  // Tags that can send visitors elsewhere or change where the page loads from, even without a script:
+  // <meta http-equiv> (refresh redirects, CSP), <base>, frames/embeds and form targets.
+  const norm = (t) => t.replace(/\s+/g, " ").trim();
+  const navRe = /<meta\b[^>]*\bhttp-equiv\s*=[^>]*>|<base\b[^>]*>|<(?:iframe|frame|object|embed)\b[^>]*>|<form\b[^>]*>/gi;
+  for (const t of html.match(navRe) || []) out.push(`nav:${sha256(norm(t))}`);
   return out;
 }
 

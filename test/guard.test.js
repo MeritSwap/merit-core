@@ -17,6 +17,11 @@ describe('price protection', () => {
   test('fresh quote within slippage passes', () => expect(() => notWorse({ expectedOut: 0.995 }, q, 100)).not.toThrow());
   test('fresh quote below the shown minimum is blocked', () => expect(() => notWorse({ expectedOut: 0.9 }, q, 100)).toThrow(/Price moved/));
   test('route minimum below the shown minimum is blocked', () => expect(() => minOutNotWorse({ minOut: 0.9 }, q, 100)).toThrow(/Price moved/));
+  test('route minimum within slippage passes', () => expect(() => minOutNotWorse({ minOut: 0.99 }, q, 100)).not.toThrow());
+  test('missing payout amount is blocked', () => expect(() => notWorse({}, q, 100)).toThrow(/Security/));
+  test('zero or garbage payout amount is blocked', () => { expect(() => notWorse({ expectedOut: 0 }, q, 100)).toThrow(/Security/); expect(() => notWorse({ expectedOut: 'x' }, q, 100)).toThrow(/Security/); });
+  test('missing route minimum is blocked', () => expect(() => minOutNotWorse({}, q, 100)).toThrow(/Security/));
+  test('shown quote without a payout is blocked', () => expect(() => notWorse({ expectedOut: 1 }, {}, 100)).toThrow(/Security/));
 });
 
 describe('loss guard', () => {

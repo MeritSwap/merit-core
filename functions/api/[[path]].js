@@ -97,6 +97,23 @@ const BOB_BLOCKED = new Set(['AF', 'AL', 'BD', 'BY', 'KH', 'CF', 'CN', 'CU', 'CD
 const BOB_BLOCKED_UA = new Set(['43', '40', '14', '09', '65', '23'])
 const bobBlocked = (cf) => !!cf && (BOB_BLOCKED.has(cf.country) || (cf.country === 'UA' && BOB_BLOCKED_UA.has(String(cf.regionCode || ''))))
 
+// Limit-order cancel token: the server signs the order id when the order is created and returns the signature only
+// to the browser that placed it. Cancelling requires it, so knowing an order id (e.g. from a shared tracking link)
+// is not enough to cancel someone else's order. Key: ORDER_CANCEL_SECRET, or else the NEAR key (both server-only).
+async function cancelToken(env, id) {
+  const secret = (env.ORDER_CANCEL_SECRET || env.NEAR_INTENTS_JWT || '').trim()
+  if (!secret || !id) return ''
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign'])
+  const sig = new Uint8Array(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode('merit-cancel|' + id)))
+  return btoa(String.fromCharCode(...sig.slice(0, 18))).replace(/\+/g, '-').replace(/\//g, '_')
+}
+function sameText(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string' || a.length !== b.length) return false
+  let d = 0
+  for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i)
+  return d === 0
+}
+
 // Open-swap limit: at most OPEN_MAX deposit addresses / orders per IP per hour, across all routes.
 // Prices and comparisons are never limited by this. Stops one connection from opening order after order without
 // paying (it burns our partner keys' standing with Houdini / NEAR and fills the swap records).
@@ -217,6 +234,12 @@ export async function onRequest({ request, env, params, waitUntil }) {
   }
 
   const body = request.method === 'POST' ? await request.arrayBuffer() : undefined
+  // Cancelling a limit order needs the token its creator received (see cancelToken)
+  if (service === '1click' && /\/cancel$/.test(path)) {
+    const id = path.split('/')[2] || ''
+    const want = await cancelToken(env, id)
+    if (!want || !sameText(request.headers.get('x-merit-cancel') || '', want)) return json(403, 'This order can only be canceled from the browser it was placed in.')
+  }
   // Opening a swap (a real deposit address / order, not a price) is limited per connection: see openLimited
   if (body && isOpen(service, path, body) && (await openLimited(request, url))) {
     return json(429, `Too many open swaps from your connection (${OPEN_MAX} per hour). Please complete one or wait for it to expire, then try again.`)
@@ -255,6 +278,12 @@ export async function onRequest({ request, env, params, waitUntil }) {
   // Which upstream host answered: lets the browser check that its two vault sources really are different operators
   try { out.set('x-upstream', new URL(used).host) } catch { /* no upstream */ }
   out.set('cache-control', ttl && r.ok ? `public, max-age=${ttl}` : 'no-store')
+  // A newly created limit order: add the cancel token for the browser that placed it
+  if (service === '1click' && path === 'v0/orders' && request.method === 'POST' && r.ok) {
+    const j = await r.json().catch(() => null)
+    if (j?.data?.id) j.meta = { ...(j.meta || {}), meritCancel: await cancelToken(env, String(j.data.id)) }
+    return new Response(JSON.stringify(j), { status: r.status, headers: out })
+  }
   const res = new Response(r.body, { status: r.status, headers: out })
   if (cacheKey && r.ok) waitUntil(caches.default.put(cacheKey, res.clone()))
   return res

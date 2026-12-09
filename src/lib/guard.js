@@ -31,6 +31,15 @@ export function memoHasDest(memo, dest) {
   if (!got || !want || got.toLowerCase() !== want) throw new Error("Security check failed: the swap instructions don't match your recipient address. Nothing was sent.");
 }
 
+// 2a) The LIM field of a THORChain/Maya memo (minimum payout, 1e8 units). Accepts THORChain's "123e4" shorthand.
+// null if it can't be read.
+export function memoLimit(memo) {
+  const parts = noBchPrefix(memo).trim().split(":");
+  if (parts.length < 4) return null;
+  const m = /^(\d+)(?:e(\d{1,2}))?$/i.exec(parts[3].split("/")[0].trim());
+  return m ? Number(m[1]) * 10 ** Number(m[2] || 0) : null;
+}
+
 // 2b) The amount to send must be the amount the user confirmed. A route may not quietly ask for more (the user
 // would swap more than they agreed to) or less (the deposit would not match the order). Tiny formatting
 // differences (0.1%) are allowed.
@@ -41,17 +50,22 @@ export function sameAmount(ch, asked) {
   return ch;
 }
 
-// 3) The fresh quote fetched when the address is opened must not be below the "Minimum payout" shown in the confirm window
+// 3) The fresh quote fetched when the address is opened must not be below the "Minimum payout" shown in the confirm window.
+// Fails closed: if the route's answer or the shown quote has no usable payout amount, nothing is shown.
+export const NO_PAYOUT = "Security check failed: the route didn't confirm the payout amount. Nothing was sent. Please try again.";
 export function notWorse(ch, q, slippageBps) {
-  const shown = Number(q?.expected_amount_out) / 1e8;
-  if (ch.expectedOut > 0 && shown > 0 && ch.expectedOut < shown * (1 - slippageBps / 10000) * 0.999) throw new Error(PRICE_MOVED);
+  const shown = Number(q?.expected_amount_out) / 1e8, got = Number(ch?.expectedOut);
+  if (!(shown > 0) || !(got > 0)) throw new Error(NO_PAYOUT);
+  if (got < shown * (1 - slippageBps / 10000) * 0.999) throw new Error(PRICE_MOVED);
   return ch;
 }
 
-// 3b) If the route returns its own minimum payout (Layerswap): that must not be below the minimum shown either
+// 3b) If the route returns its own minimum payout (Layerswap): that must not be below the minimum shown either.
+// Fails closed the same way: a missing minimum is a failure.
 export function minOutNotWorse(ch, q, slippageBps) {
-  const shownMin = (Number(q?.expected_amount_out) / 1e8) * (1 - slippageBps / 10000);
-  if (ch.minOut > 0 && ch.minOut < shownMin * 0.999) throw new Error(PRICE_MOVED);
+  const shownMin = (Number(q?.expected_amount_out) / 1e8) * (1 - slippageBps / 10000), got = Number(ch?.minOut);
+  if (!(shownMin > 0) || !(got > 0)) throw new Error(NO_PAYOUT);
+  if (got < shownMin * 0.999) throw new Error(PRICE_MOVED);
   return ch;
 }
 

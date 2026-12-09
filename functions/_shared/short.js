@@ -119,8 +119,11 @@ export async function verifyDone(o, env, created = 0) {
   if (s === 'thorchain' || s === 'maya') {
     const bases = s === 'maya' ? ['https://midgard.mayachain.info/v2/'] : ['https://gateway.liquify.com/chain/thorchain_midgard/v2/', 'https://midgard.thorchain.network/v2/']
     const j = await getJson(bases.map((b) => `${b}actions?address=${encodeURIComponent(o.d)}&type=swap&limit=10`))
-    const a = (j?.actions || []).find((x) => x.status === 'success' && Number(x.date) / 1e6 >= since - 60_000 &&
-      x.in?.some((i) => i.coins?.some((c) => c.asset === o.f.id)))
+    // The swap must be this record's own deposit: same asset and the same amount (wallet-free deposits carry a unique
+    // reference in the last digits), not just any swap that paid the recipient address
+    const want = Math.round(Number(o.n) * 1e8)
+    const a = want > 0 && (j?.actions || []).find((x) => x.status === 'success' && Number(x.date) / 1e6 >= since - 60_000 &&
+      x.in?.some((i) => i.coins?.some((c) => c.asset === o.f.id && Math.abs(Number(c.amount) - want) <= Math.max(2, want * 0.0005))))
     if (!a) return null
     const usd = Number(a.metadata?.swap?.inPriceUSD) * Number(a.in?.[0]?.coins?.[0]?.amount || 0) / 1e8
     const tx = a.in?.[0]?.txID
@@ -255,7 +258,7 @@ export async function sweepPending(env, { force = false, max = 25, keys = null }
       if (!o) return
       const v = await verifyDone(o, env, rec.created)
       if (!v?.ok) return
-      const usd = Math.min(Math.max(v.usd > 0 ? v.usd : Number(o.u) || 0, 0), 5_000_000)
+      const usd = Math.min(Math.max(v.usd > 0 ? v.usd : 0, 0), 5_000_000) // route-reported value only
       const counted = await markDone(env.ERRLOG, k.name, rec, o, usd, v.ref, v.tx, v.at, false)
       const del = deliveredAt(rec.created, v.at, false)
       out.push({ id: k.name.slice(2), done: Date.now(), usd, ...(del ? { at: del.t } : {}), ...(counted ? {} : { dup: 1 }) })

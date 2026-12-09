@@ -25,7 +25,9 @@ export async function onRequestPost({ request, params, env }) {
   const v = await verifyDone(o, env, rec.created).catch(() => null)
   if (!v?.ok) return jres(200, { counted: false })
   // If the source gives no USD, the value at opening time from the tracking data is used; absurd values are capped
-  let usd = v.usd > 0 ? v.usd : Number(o.u) || 0
+  // Only the USD value the route itself reports is counted; the value in the tracking data comes from the
+  // browser and is never trusted for the public totals.
+  let usd = v.usd > 0 ? v.usd : 0
   usd = Math.min(Math.max(usd, 0), 5_000_000)
   const counted = await markDone(env.ERRLOG, key, rec, o, usd, v.ref, v.tx, v.at, true)
   return jres(200, { counted })
