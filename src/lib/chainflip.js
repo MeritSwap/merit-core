@@ -1,5 +1,6 @@
 import { sameAddr } from "./address";
 import { CONFIG } from "../config";
+import { qrDataUrl } from "./qr";
 
 // Chainflip: wallet-free "deposit channel" swaps. The official SDK is loaded on first use (so it doesn't slow down page load).
 // Mainnet is selected explicitly: the SDK defaults to testnet.
@@ -116,7 +117,7 @@ export async function cfOpenChannel({ quote, destAddress, refundAddress, slippag
   // The SDK's answer repeats our own request, so it proves nothing. The channel is read back from Chainflip
   // and must pay our recipient, refund to our address and swap the picked coins. Fail closed if it can't be read.
   await cfCheckChannel(s, r, { quote, destAddress, refundAddress, slippageBps });
-  const { toDataURL } = await import("qrcode");
+  const toDataURL = qrDataUrl;
   const qr = await toDataURL(r.depositAddress, { margin: 1, width: 240 });
   const now = Date.now();
   const chExpiry = Number(r.estimatedDepositChannelExpiryTime) || now + 30 * 60_000;

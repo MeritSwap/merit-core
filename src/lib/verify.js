@@ -3,6 +3,9 @@
 // Even if one is compromised, a fake address never reaches the screen; if in doubt, the action is stopped (fail safe).
 import { CONFIG } from "../config";
 
+// Local development only (Vite sets import.meta.env.DEV). Undefined on the server and in production builds.
+const DEV = () => !!(import.meta.env && import.meta.env.DEV);
+
 const lc = (s) => String(s || "").trim().toLowerCase();
 
 async function json(url) {
@@ -44,10 +47,10 @@ export async function verifyThorAddress({ chain, address, router }) {
     [a, b] = await Promise.all([
       sourced("https://gateway.liquify.com/chain/thorchain_api/thorchain/vaults/asgard").catch(() => sourced(`${CONFIG.THORNODE}/thorchain/vaults/asgard`)),
       // In production always the second, independent node; in local development, if it's unreachable, fall back to the normal source
-      sourced("/api/thornode2/thorchain/vaults/asgard").catch((e) => { if (import.meta.env.DEV) return sourced(`${CONFIG.THORNODE}/thorchain/vaults/asgard`); throw e; }),
+      sourced("/api/thornode2/thorchain/vaults/asgard").catch((e) => { if (DEV()) return sourced(`${CONFIG.THORNODE}/thorchain/vaults/asgard`); throw e; }),
     ]);
   } catch { throw new Error(FAIL); }
-  if (!import.meta.env.DEV && (!a.host || !b.host || a.host === b.host)) throw new Error(FAIL);
+  if (!DEV() && (!a.host || !b.host || a.host === b.host)) throw new Error(FAIL);
   check(fromVaults(a.data, chain), fromVaults(b.data, chain), address, router);
 }
 

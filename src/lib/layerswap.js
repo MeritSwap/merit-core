@@ -1,5 +1,6 @@
 import { sameAddr } from "./address";
 import { CONFIG } from "../config";
+import { qrDataUrl } from "./qr";
 
 // Layerswap (v2 API): a bridge with deposit addresses. The user sends the amount to the address Layerswap provides,
 // and Layerswap pays the recipient on the destination chain from its own liquidity. Requests go through the /api/layerswap proxy
@@ -144,7 +145,7 @@ export async function layerswapOpen({ from, to, amount, dest, refundAddr, slippa
   const want = Number(amount), got = Number(act.amount ?? sw.requested_amount);
   if (!(got > 0) || Math.abs(got - want) > want * 1e-6) throw new Error("Security check failed: the deposit amount doesn't match. Nothing was sent.");
   if (!sw.id || !act.to_address) throw new Error("Layerswap didn't return a deposit address. Try again.");
-  const { toDataURL } = await import("qrcode");
+  const toDataURL = qrDataUrl;
   const qr = await toDataURL(act.to_address, { margin: 1, width: 240 });
   const now = Date.now();
   return {

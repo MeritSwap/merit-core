@@ -1,5 +1,6 @@
 import { sameAddr } from "./address";
 import { CONFIG } from "../config";
+import { qrDataUrl } from "./qr";
 
 // BOB Gateway: native BTC → EVM tokens (wallet-free). The user sends BTC to the address Gateway provides,
 // Gateway's solvers pay the token to the recipient address. Requests go through the /api/bob proxy (the key is added there if set).
@@ -139,7 +140,7 @@ export async function bobOpen({ from, to, amount, dest, refundAddr, slippageBps 
   if (!r.address || !r.orderId) throw new Error("BOB Gateway didn't return a deposit address. Try again.");
   // An order that requires OP_RETURN can't be paid from an external wallet: never show it
   if (r.opReturnData) throw new Error("This BOB Gateway order needs a wallet that can add OP_RETURN data. Please pick another route.");
-  const { toDataURL } = await import("qrcode");
+  const toDataURL = qrDataUrl;
   const qr = await toDataURL(r.address, { margin: 1, width: 240 });
   const now = Date.now();
   return {

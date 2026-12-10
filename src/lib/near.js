@@ -1,4 +1,5 @@
 import { CONFIG } from "../config";
+import { qrDataUrl } from "./qr";
 
 // NEAR Intents (1Click API): quote -> swap-specific deposit address -> user sends -> automatic swap.
 // Requests go through the /api/1click proxy; the key is added on the server and is not in the browser.
@@ -149,7 +150,7 @@ export async function nearOpen({ from, to, amount, dest, refundAddr, slippageBps
   const minOut = Number(q.minAmountOut), out = Number(q.amountOut);
   if (!(out > 0) || !(minOut > 0) || minOut < out * (1 - slippageBps / 10000) * 0.999)
     throw new Error("Security check failed: the swap's minimum payout is lower than you set. Nothing was sent.");
-  const { toDataURL } = await import("qrcode");
+  const toDataURL = qrDataUrl;
   const qr = await toDataURL(q.depositAddress, { margin: 1, width: 240 });
   const now = Date.now();
   const deadline = Date.parse(q.deadline || "") || now + DEPOSIT_MINUTES * 60_000;
@@ -244,7 +245,7 @@ export async function payOpen({ fa, ta, amountOut, to, refundAddr }) {
   if (!Array.isArray(r.appFees) || r.appFees.length > 0) fail("the payment adds an unexpected fee");
   if (BigInt(q.amountOut || 0) < toBase(amountOut, ta.decimals)) fail("the amount the recipient gets is lower than requested");
   if (!q.depositAddress) throw new Error("NEAR Intents didn't return a deposit address. Try again.");
-  const { toDataURL } = await import("qrcode");
+  const toDataURL = qrDataUrl;
   const now = Date.now();
   return {
     address: q.depositAddress, memo: q.depositMemo || "",

@@ -1,5 +1,6 @@
 import { CONFIG } from "../config";
 import { sameAddr } from "./address";
+import { qrDataUrl } from "./qr";
 
 // Relay: wallet-free bridge/swap with a deposit address (useDepositAddress). Between EVM and Solana within seconds.
 // Requests go through the /api/relay proxy; the key (x-api-key) is added on the server.
@@ -163,7 +164,7 @@ export async function relayOpen({ from, to, amount, dest, refundAddr, gas }) {
   if (!(Number(d.currencyIn?.amountFormatted) > 0)) throw new Error("Security check failed: Relay didn't confirm the amount to send. Nothing was sent.");
   // If gas was requested it must really be in the quote (otherwise the user ends up without gas)
   if (gas && !q.details?.currencyGasTopup) throw new Error("Relay couldn't add gas to this swap. Nothing was sent. Turn off \"Arrive with gas\" and try again.");
-  const { toDataURL } = await import("qrcode");
+  const toDataURL = qrDataUrl;
   const qr = await toDataURL(address, { margin: 1, width: 240 });
   const now = Date.now();
   return {

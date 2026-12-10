@@ -7,6 +7,7 @@
 import { CONFIG } from "../config";
 import { thorGet } from "./thor";
 import { tokens, match, toBase } from "./near";
+import { qrDataUrl } from "./qr";
 
 const BLOCK_SECONDS = 6;               // THORChain block time (approximate)
 export const THOR_MAX_TTL = 43_200;    // StreamingLimitSwapMaxAge (~3 days)
@@ -117,7 +118,7 @@ export async function nearLimitOpen({ from, to, amount, price, dest, refundAddr,
   // Limit orders are always requested as confidential; NEAR always returns the field (required in its schema), so a
   // missing or different value fails closed.
   if (a.confidentiality !== "basic") throw new Error("NEAR didn't confirm the confidential route. Nothing was sent. Try again.");
-  const { toDataURL } = await import("qrcode");
+  const toDataURL = qrDataUrl;
   const qr = await toDataURL(a.depositAddress, { margin: 1, width: 240 });
   const now = Date.now();
   const orderExpiresAt = Date.parse(a.deadline || "") || now + ttlMs;

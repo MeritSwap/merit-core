@@ -3,6 +3,8 @@
 // Keys are set in Cloudflare under Settings → Variables and Secrets (NEAR_INTENTS_JWT, RELAY_API_KEY);
 // they never reach the browser.
 
+import { isInternal } from '../_shared/internal-mark.js'
+
 // Ordered address list per service: if the first returns 429/5xx, the next is tried.
 // THORChain's own official endpoints back up Liquify (Liquify applies a daily per-IP quota, and since
 // Cloudflare's egress IPs are shared with other sites, the quota can run out quickly).
@@ -95,7 +97,7 @@ function oneClickAuth(key) {
 const BOB_BLOCKED = new Set(['AF', 'AL', 'BD', 'BY', 'KH', 'CF', 'CN', 'CU', 'CD', 'GN', 'HT', 'IR', 'IQ', 'LB', 'LY', 'ML', 'MM', 'NI', 'KP', 'PK', 'RU', 'RW', 'SO', 'SS', 'SD', 'SY', 'TZ', 'UG', 'GB', 'US', 'VE', 'YE', 'ZW'])
 // In Ukraine: Crimea (43), Sevastopol (40), Donetsk (14), Luhansk (09), Kherson (65), Zaporizhzhia (23) — ISO 3166-2 codes
 const BOB_BLOCKED_UA = new Set(['43', '40', '14', '09', '65', '23'])
-const bobBlocked = (cf) => !!cf && (BOB_BLOCKED.has(cf.country) || (cf.country === 'UA' && BOB_BLOCKED_UA.has(String(cf.regionCode || ''))))
+export const bobBlocked = (cf) => !!cf && (BOB_BLOCKED.has(cf.country) || (cf.country === 'UA' && BOB_BLOCKED_UA.has(String(cf.regionCode || ''))))
 
 // Limit-order cancel token: the server signs the order id when the order is created and returns the signature only
 // to the browser that placed it. Cancelling requires it, so knowing an order id (e.g. from a shared tracking link)
@@ -118,7 +120,7 @@ function sameText(a, b) {
 // Prices and comparisons are never limited by this. Stops one connection from opening order after order without
 // paying (it burns our partner keys' standing with Houdini / NEAR and fills the swap records).
 // Counted in Cloudflare's cache (per data center, no KV quota) plus memory as a fallback.
-const OPEN_MAX = 8
+export const OPEN_MAX = 8
 const OPEN_WINDOW = 3600_000
 function isOpen(service, path, body) {
   if (service === 'houdini') return path === 'v2/exchanges'
@@ -134,7 +136,7 @@ function isOpen(service, path, body) {
   return false
 }
 const opens = new Map()
-async function openLimited(request, url) {
+export async function openLimited(request, url) {
   const ip = request.headers.get('cf-connecting-ip') || 'unknown'
   const now = Date.now()
   const h = [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode('open|' + ip)))].slice(0, 12).map((b) => b.toString(16).padStart(2, '0')).join('')
@@ -171,7 +173,10 @@ export async function onRequest({ request, env, params, waitUntil }) {
   const [service, ...rest] = [].concat(params.path || [])
   const bases = UPSTREAM[service]
   if (!bases) return json(404, 'Not found')
-  if (limited(request.headers.get('cf-connecting-ip') || 'unknown', service)) return json(429, 'Too many requests. Please wait a minute and try again.')
+  // Calls made in-process by the public API (functions/_shared/internal.js) skip the per-IP limits here:
+  // the API has already applied its own limits to the real caller before making them.
+  const internal = isInternal(request)
+  if (!internal && limited(request.headers.get('cf-connecting-ip') || 'unknown', service)) return json(429, 'Too many requests. Please wait a minute and try again.')
   if (!['GET', 'POST'].includes(request.method)) return json(405, 'Method not allowed')
   if ((service === 'dex' || service === 'gt') && request.method !== 'GET') return json(405, 'Method not allowed')
   const path = rest.join('/')
@@ -241,7 +246,7 @@ export async function onRequest({ request, env, params, waitUntil }) {
     if (!want || !sameText(request.headers.get('x-merit-cancel') || '', want)) return json(403, 'This order can only be canceled from the browser it was placed in.')
   }
   // Opening a swap (a real deposit address / order, not a price) is limited per connection: see openLimited
-  if (body && isOpen(service, path, body) && (await openLimited(request, url))) {
+  if (!internal && body && isOpen(service, path, body) && (await openLimited(request, url))) {
     return json(429, `Too many open swaps from your connection (${OPEN_MAX} per hour). Please complete one or wait for it to expire, then try again.`)
   }
   // GETs are cached by URL; "static" POSTs such as token lists (Relay currencies) by a digest of the body

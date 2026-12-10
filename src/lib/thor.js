@@ -1,5 +1,6 @@
 import { CONFIG } from "../config";
 import { memoHasDest } from "./guard";
+import { qrDataUrl } from "./qr";
 
 const headers = { "x-client-id": CONFIG.CLIENT_ID };
 
@@ -136,7 +137,7 @@ export async function createDepositChannel({ asset, memo, amount, dest }) {
   if (!dest || !d.memo) throw new Error("Security check failed: couldn't confirm the swap instructions. Nothing was sent.");
   memoHasDest(d.memo, dest);
   // Instead of taking a ready QR from the service, we generate it ourselves from the address being verified
-  const { toDataURL } = await import("qrcode");
+  const toDataURL = qrDataUrl;
   const qr = await toDataURL(d.inbound_address, { margin: 1, width: 240 });
   return {
     asset, reference: reg.reference, amount: reg.suggested_in_asset_amount,

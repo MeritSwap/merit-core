@@ -1,0 +1,271 @@
+// Merit swap engine: the route logic behind the public API (/api/v1) and the MCP server.
+// It reuses the site's own route modules and checks (deposit.js, guard.js), so a swap opened through the API is
+// checked exactly like a swap opened on meritswap.com. It runs in the browser or on the server. On the server, the
+// relative /api/... paths these modules call are answered in-process by Merit's proxy (functions/_shared/internal.js).
+// This file is part of Merit's open-source core (AGPL-3.0, see LICENSE and ADDITIONAL-TERMS.md).
+import { EXTRA_ASSETS } from "../config";
+import { fetchAssets, fetchMemolessAssets, fetchInbound, fetchQuote, parseAsset, findSwap } from "./thor";
+import { mayaPools } from "./maya";
+import { nearQuote, nearSupportedIds, nearStatus } from "./near";
+import { relayQuote, relaySupportedIds, relayStatus } from "./relay";
+import { bobQuote, bobSupportedIds, bobStatus } from "./bob";
+import { layerswapQuote, layerswapPair, layerswapSupportedIds, layerswapStatus } from "./layerswap";
+import { openDeposit, isPaused } from "./deposit";
+import { isValidAddress } from "./address";
+
+// Routes that give the user a deposit address, so a swap can be opened without a wallet.
+// Maya needs a wallet, Chainflip is off, Houdini and NEAR Confidential belong to Private mode: none are in the API.
+export const API_ROUTES = ["thorchain", "near", "relay", "bob", "layerswap"];
+export const ROUTE_NAMES = { thorchain: "THORChain", near: "NEAR Intents", relay: "Relay", bob: "BOB Gateway", layerswap: "Layerswap" };
+// Every route except THORChain needs a refund address (THORChain refunds to the address the deposit came from).
+export const NEEDS_REFUND = new Set(["near", "relay", "bob", "layerswap"]);
+
+export const SLIPPAGE = { min: 10, max: 500, default: 100 }; // basis points
+const QUOTE_TIMEOUT_MS = 12_000;
+const ASSET_RE = /^[A-Z0-9]{2,6}\.[A-Z0-9._]{1,30}(?:-[A-Z0-9]{2,90})?$/;
+const AMOUNT_RE = /^(?:0|[1-9]\d{0,11})(?:\.\d{1,18})?$/;
+
+export class ApiError extends Error {
+  constructor(status, code, message, extra = {}) {
+    super(message);
+    this.status = status;
+    this.code = code;
+    Object.assign(this, extra);
+  }
+}
+const bad = (code, message, extra) => new ApiError(400, code, message, extra);
+
+// ---------- Amounts: decimal strings, never floats, for anything that is compared or signed ----------
+// "0.1" -> 10000000n (1e8 units). Extra decimals past the 8th are cut, as the routes do.
+export function toE8(amount) {
+  const [i, f = ""] = String(amount).split(".");
+  return BigInt(i || "0") * 100_000_000n + BigInt((f + "00000000").slice(0, 8));
+}
+// 10000000n or "10000000" -> "0.1"
+export function fromE8(v) {
+  let n = BigInt(v);
+  const neg = n < 0n;
+  if (neg) n = -n;
+  const i = n / 100_000_000n, f = String(n % 100_000_000n).padStart(8, "0").replace(/0+$/, "");
+  return `${neg ? "-" : ""}${i}${f ? "." + f : ""}`;
+}
+// Minimum payout after slippage, in 1e8 units (rounded down)
+export const minE8 = (e8, bps) => (BigInt(e8) * BigInt(10_000 - bps)) / 10_000n;
+
+// ---------- Validation of public input ----------
+export function parseSlippage(v) {
+  if (v === undefined || v === null || v === "") return SLIPPAGE.default;
+  const n = Number(v);
+  if (!Number.isInteger(n) || n < SLIPPAGE.min || n > SLIPPAGE.max) throw bad("invalid_slippage", `slippage_bps must be a whole number from ${SLIPPAGE.min} to ${SLIPPAGE.max}.`);
+  return n;
+}
+export function parseAmount(v) {
+  const s = String(v ?? "").trim();
+  if (!AMOUNT_RE.test(s) || toE8(s) <= 0n) throw bad("invalid_amount", "amount must be a positive decimal number, for example 0.5.");
+  return s;
+}
+const normId = (v) => String(v ?? "").trim().toUpperCase();
+
+// ---------- Cached route data (per server instance or browser tab) ----------
+const memo = new Map();
+function cached(key, ttlMs, fn) {
+  const hit = memo.get(key);
+  if (hit && Date.now() - hit.t < ttlMs) return hit.p;
+  const p = Promise.resolve().then(fn);
+  memo.set(key, { t: Date.now(), p });
+  p.catch(() => { if (memo.get(key)?.p === p) memo.delete(key); });
+  return p;
+}
+const settle = (p, fallback) => p.then((v) => v, () => fallback);
+
+// Every asset any API route can send or receive, with the route lists used to pick routes for a pair.
+export function universe() {
+  return cached("universe", 10 * 60_000, async () => {
+    const [thor, maya, memoless] = await Promise.all([fetchAssets(), settle(mayaPools(), []), settle(fetchMemolessAssets(), [])]);
+    const seen = new Set(thor.map((a) => a.id));
+    const all = [...thor];
+    for (const a of [...maya, ...EXTRA_ASSETS.map((x) => ({ ...parseAsset(x.id), priceUSD: 0, depthUSD: 0 }))]) {
+      if (!seen.has(a.id)) { seen.add(a.id); all.push(a); }
+    }
+    const [near, relay, bob, layerswap] = await Promise.all([
+      settle(nearSupportedIds(all), new Set()),
+      settle(relaySupportedIds(all), { origin: new Set(), dest: new Set() }),
+      settle(bobSupportedIds(all), new Set()),
+      settle(layerswapSupportedIds(all), new Set()),
+    ]);
+    const thorIds = new Set(thor.map((a) => a.id));
+    const sendable = new Set(memoless.map((a) => a.id));
+    const sendRoutes = (a) => [
+      thorIds.has(a.id) && sendable.has(a.id) && "thorchain", near.has(a.id) && "near", relay.origin.has(a.id) && "relay",
+      a.id === "BTC.BTC" && bob.size > 0 && "bob", layerswap.has(a.id) && "layerswap",
+    ].filter(Boolean);
+    const receiveRoutes = (a) => [
+      thorIds.has(a.id) && "thorchain", near.has(a.id) && "near", relay.dest.has(a.id) && "relay", bob.has(a.id) && "bob", layerswap.has(a.id) && "layerswap",
+    ].filter(Boolean);
+    const assets = all
+      .map((a) => ({ ...a, send: sendRoutes(a), receive: receiveRoutes(a) }))
+      .filter((a) => a.send.length || a.receive.length)
+      .sort((x, y) => (y.depthUSD || 0) - (x.depthUSD || 0));
+    return { assets, byId: new Map(assets.map((a) => [a.id, a])), thorIds, sendable, near, relay, bob };
+  });
+}
+
+// Public list: what each asset is and which routes can send or receive it
+export async function listAssets() {
+  const u = await universe().catch(() => { throw new ApiError(503, "unavailable", "The asset list couldn't be loaded from the routes. Please try again shortly."); });
+  return u.assets.map((a) => ({ id: a.id, chain: a.chain, symbol: a.symbol, contract: a.address || null, send: a.send, receive: a.receive }));
+}
+
+export async function findAsset(id, field) {
+  const v = normId(id);
+  if (!ASSET_RE.test(v)) throw bad("invalid_asset", `${field} must be an asset ID such as BTC.BTC or ETH.USDC-0XA0B86991C6218B36C1D19D4A2E9EB0CE3606EB48.`);
+  const u = await universe().catch(() => { throw new ApiError(503, "unavailable", "The asset list couldn't be loaded from the routes. Please try again shortly."); });
+  const a = u.byId.get(v);
+  if (!a) throw bad("unknown_asset", `${field} ${v} isn't supported. GET /api/v1/assets lists every supported asset.`);
+  return a;
+}
+
+const inbound = () => cached("inbound", 60_000, fetchInbound);
+
+// Which API routes can carry this pair right now (before asking them for a price)
+export async function routesFor(from, to) {
+  const u = await universe();
+  const out = [];
+  if (u.thorIds.has(from.id) && u.thorIds.has(to.id) && u.sendable.has(from.id)) out.push("thorchain");
+  if (u.near.has(from.id) && u.near.has(to.id)) out.push("near");
+  if (u.relay.origin.has(from.id) && u.relay.dest.has(to.id)) out.push("relay");
+  if (from.id === "BTC.BTC" && u.bob.has(to.id)) out.push("bob");
+  if (await settle(layerswapPair(from, to), null)) out.push("layerswap");
+  return out;
+}
+
+const withTimeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error("The route didn't answer in time.")), ms))]);
+const minMessage = (e8, from) => `Below this route's minimum of ${fromE8(e8)} ${from.symbol}.`;
+
+// One route's price for the pair, normalised: { expectedE8, seconds } or a thrown error with a short reason.
+async function routeQuote(route, { from, to, amount, slippageBps }) {
+  if (route === "thorchain") {
+    const ib = await settle(inbound(), {});
+    const halted = [from.chain, to.chain].find((c) => ib[c]?.halted || ib[c]?.chain_trading_paused);
+    if (halted) throw new Error(`${halted} is paused on THORChain right now.`);
+    const q = await fetchQuote({ from: from.id, to: to.id, amount1e8: toE8(amount).toString() });
+    if ((q.fees?.slippage_bps || 0) > slippageBps) throw new Error("Price impact is above slippage_bps. Use a smaller amount or a higher slippage_bps.");
+    return { expectedE8: BigInt(q.expected_amount_out), seconds: Number(q.total_swap_seconds) || null };
+  }
+  const q = route === "near" ? await nearQuote({ from, to, amount, slippageBps })
+    : route === "relay" ? await relayQuote({ from, to, amount })
+    : route === "bob" ? await bobQuote({ from, to, amount, slippageBps })
+    : await layerswapQuote({ from, to, amount, slippageBps });
+  if (q.belowMinOnly) throw new Error(minMessage(q.recommended_min_amount_in, from));
+  return { expectedE8: BigInt(q.expected_amount_out || 0), seconds: Number(q.total_swap_seconds) || null };
+}
+
+// Prices from every API route for one swap, best first. Routes that can't quote are listed with the reason.
+export async function quoteAll({ from, to, amount, slippageBps, pause }) {
+  if (from.id === to.id) throw bad("same_asset", "from and to must be different assets.");
+  const routes = await routesFor(from, to);
+  const results = await Promise.all(routes.map(async (route) => {
+    if (isPaused(pause, route)) return { route, error: "Paused by Merit right now." };
+    try {
+      const r = await withTimeout(routeQuote(route, { from, to, amount, slippageBps }), QUOTE_TIMEOUT_MS);
+      if (!(r.expectedE8 > 0n)) return { route, error: "No price for this amount." };
+      return { route, ...r };
+    } catch (e) {
+      return { route, error: String(e?.message || "Unavailable").slice(0, 200) };
+    }
+  }));
+  const ok = results.filter((r) => !r.error).sort((a, b) => (b.expectedE8 > a.expectedE8 ? 1 : b.expectedE8 < a.expectedE8 ? -1 : 0));
+  return { quotes: ok, unavailable: results.filter((r) => r.error).map(({ route, error }) => ({ route, reason: error })) };
+}
+
+// ---------- Opening a swap ----------
+// Checks the caller's addresses for a route before anything is asked of the route (cheap, and it doesn't use up
+// the caller's hourly allowance of open swaps on a typo).
+export function checkSwapInput({ route, from, to, destination, refundAddress }) {
+  if (!API_ROUTES.includes(route)) throw bad("invalid_route", "This route can't be opened through the API.");
+  const dest = String(destination ?? "").trim();
+  const refund = String(refundAddress ?? "").trim();
+  if (!dest || dest.length > 200 || !isValidAddress(to.chain, dest)) throw bad("invalid_destination", `destination isn't a valid ${to.chain} address.`);
+  if (NEEDS_REFUND.has(route)) {
+    if (!refund || refund.length > 200 || !isValidAddress(from.chain, refund)) throw bad("invalid_refund_address", `refund_address must be a valid ${from.chain} address for this route. Refunds go there if the swap can't complete.`);
+  } else if (refund) {
+    throw bad("refund_not_supported", "THORChain refunds to the address the deposit was sent from. Leave refund_address empty for this route.");
+  }
+  if (to.chain === "ZEC" && /^u1/i.test(dest) && route !== "near") throw bad("shielded_not_supported", "Only NEAR Intents can pay a shielded (u1) Zcash address. Use a near quote, or a transparent (t1) address.");
+  return { dest, refund };
+}
+
+// q is the quote the caller was shown (signed by the API, so it can't be changed). The route is asked again with the
+// caller's addresses, and the swap opens only if every check in deposit.js passes, including "the fresh price is not
+// worse than the quote minus slippage".
+export async function openSwap({ route, from, to, amount, slippageBps, expectedE8, destination, refundAddress, pause }) {
+  const { dest, refund } = checkSwapInput({ route, from, to, destination, refundAddress });
+  if (isPaused(pause, route)) throw new ApiError(503, "route_paused", "This route is paused right now. Request a new quote.");
+  if (!(await routesFor(from, to)).includes(route)) throw new ApiError(409, "route_unavailable", "This route can't carry the pair right now. Request a new quote.");
+  let ch;
+  try {
+    ch = await openDeposit({ src: route, amt: amount, q: { expected_amount_out: String(expectedE8) }, from, to, dest, refundAddr: refund, slippage: slippageBps, pause });
+  } catch (e) {
+    const msg = String(e?.message || "The route couldn't open the swap.").slice(0, 300);
+    const status = /^Security check failed/.test(msg) ? 502 : /price moved|impact/i.test(msg) ? 409 : 502;
+    throw new ApiError(status, status === 409 ? "price_moved" : "route_error", msg, e?.suggestAmount ? { suggest_amount: fromE8(toE8(String(e.suggestAmount))) } : {});
+  }
+  return { ...ch, source: route, from, to, dest, refundAddr: refund };
+}
+
+// What the caller sends, and where, for an opened channel
+export function depositOf(ch) {
+  return {
+    address: ch.address,
+    amount: String(ch.amount),
+    asset: ch.from.id,
+    // Only NEAR returns a deposit memo/tag the sender must include (chains such as XRP). THORChain's wallet-free
+    // route needs no memo: the swap is recognised from the exact amount, so it must be sent exactly.
+    memo: ch.source === "near" && ch.memo ? ch.memo : null,
+    exact_amount_required: ch.source === "thorchain",
+    expires_at: ch.expiresAt ? new Date(ch.expiresAt).toISOString() : null,
+  };
+}
+
+// ---------- Status ----------
+// o: a swap record as stored for tracking links (decodeTrack format). Returns a route-independent state.
+export async function swapStatus(o) {
+  const route = o.source || "thorchain";
+  let st = null;
+  if (route === "near") st = await nearStatus(o.address, o.memo);
+  else if (route === "relay") st = await relayStatus(o.address, o.to, o.dest);
+  else if (route === "bob") st = await bobStatus(o.id, o.to);
+  else if (route === "layerswap") st = await layerswapStatus(o.id);
+  else if (route === "thorchain") {
+    const a = await findSwap({ destination: o.dest, fromAsset: o.from?.id, toAsset: o.to?.id, since: o.createdAt || 0 });
+    // Only a swap of this record's own amount counts (another swap to the same address must not be reported)
+    const want = toE8(String(o.amount || "0"));
+    const inAmt = a?.in?.flatMap((i) => i.coins || []).find((c) => c.asset === o.from?.id)?.amount;
+    if (a && inAmt && want > 0n) {
+      const diff = BigInt(inAmt) > want ? BigInt(inAmt) - want : want - BigInt(inAmt);
+      if (diff * 2000n <= want) {
+        st = {
+          status: a.status === "pending" ? "pending" : a.type === "refund" ? "refund" : "success",
+          type: a.type === "refund" ? "refund" : "swap",
+          in: [{ txID: a.in?.[0]?.txID || "" }], out: [{ txID: a.out?.find((x) => x.txID)?.txID || "" }],
+          explorer: a.in?.[0]?.txID ? `https://thorchain.net/tx/${a.in[0].txID}` : "https://thorchain.net/",
+          outAmount: a.outAmount,
+        };
+      }
+    }
+  } else {
+    throw new ApiError(404, "unknown_route", "This swap wasn't opened on a route the API can track.");
+  }
+  const now = Date.now();
+  const state = !st ? (o.expiresAt && now > o.expiresAt + 30 * 60_000 ? "expired" : "awaiting_deposit")
+    : st.status === "success" ? "completed"
+    : st.status === "refund" ? "refunded"
+    : st.type === "refund" ? "refunding" : "processing";
+  return {
+    state,
+    deposit_tx: st?.in?.[0]?.txID || null,
+    payout_tx: st?.out?.[0]?.txID || null,
+    amount_out: st?.outAmount > 0 ? String(st.outAmount) : null,
+    explorer: st?.explorer || null,
+  };
+}
