@@ -1,5 +1,5 @@
 // Shared parts of Merit's public API (/api/v1): responses, limits, signed quotes and the pause switch.
-import { ApiError } from '../../src/lib/engine.js'
+import { ApiError, API_ROUTES, SLIPPAGE } from '../../src/lib/engine.js'
 import { onRequestGet as statusGet } from '../api/status.js'
 import { bobBlocked } from '../api/[[path]].js'
 import { useServerFetch } from './internal.js'
@@ -92,7 +92,12 @@ export async function readQuote(env, token) {
   if (!valid) throw new ApiError(400, 'invalid_quote_id', 'quote_id isn\'t valid. Get a new one from GET /api/v1/quote.')
   let p
   try { p = JSON.parse(new TextDecoder().decode(unb64u(m[1]))) } catch { throw new ApiError(400, 'invalid_quote_id', 'quote_id isn\'t valid. Get a new one from GET /api/v1/quote.') }
-  if (p?.v !== 1) throw new ApiError(400, 'invalid_quote_id', 'quote_id isn\'t valid. Get a new one from GET /api/v1/quote.')
+  // Signed by us, but checked again in full: if the secret ever leaked, a forged quote still can't carry odd values
+  const okShape = p?.v === 1 && API_ROUTES.includes(p.r) && typeof p.f === 'string' && typeof p.t === 'string'
+    && typeof p.a === 'string' && /^(?:0|[1-9]\d{0,11})(?:\.\d{1,18})?$/.test(p.a)
+    && Number.isInteger(p.s) && p.s >= SLIPPAGE.min && p.s <= SLIPPAGE.max
+    && typeof p.o === 'string' && /^[1-9]\d{0,30}$/.test(p.o) && Number.isFinite(Number(p.x))
+  if (!okShape) throw new ApiError(400, 'invalid_quote_id', 'quote_id isn\'t valid. Get a new one from GET /api/v1/quote.')
   if (!(Number(p.x) > Date.now())) throw new ApiError(410, 'quote_expired', 'This quote has expired. Get a new one from GET /api/v1/quote.')
   return p
 }

@@ -39,9 +39,14 @@ export async function validRefreshToken(env, token) {
 async function read(env) {
   try { return await env.ERRLOG.get(KEY, 'json') } catch { return null }
 }
+// After a failed build, this server waits 30 s before trying again, so an outage at the routes can't turn every
+// incoming request into dozens of upstream requests
+let failedAt = 0
 export async function rebuild(env) {
+  if (Date.now() - failedAt < 30_000) throw new Error('Route lists are unavailable right now.')
   const prev = await read(env)
-  const snap = await collectMeta(prev)
+  let snap
+  try { snap = await collectMeta(prev) } catch (e) { failedAt = Date.now(); throw e }
   await env.ERRLOG.put(KEY, JSON.stringify(snap), { expirationTtl: KEEP_S })
   return snap
 }
@@ -56,7 +61,8 @@ async function askRefresh(env, origin, waitUntil) {
     await env.ERRLOG.put(LOCK, '1', { expirationTtl: 60 })
     await fetch(`${origin}/api/v1/meta-refresh`, { method: 'POST', headers: { 'x-merit-refresh': await refreshToken(env) } })
   })().catch(() => {})
-  if (waitUntil) waitUntil(job)
+  // waitUntil belongs to the request that installed it; if that request is already over, the job just runs
+  try { if (waitUntil) waitUntil(job) } catch { /* finished request */ }
 }
 
 // Called by every API handler: route modules get their lists from the snapshot. The source is installed once;

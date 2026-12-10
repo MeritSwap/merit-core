@@ -104,6 +104,12 @@ describe('signed quotes', () => {
     await expect(apiv1.readQuote({ API_SECRET: 's2' }, id)).rejects.toMatchObject({ code: 'invalid_quote_id' })
     await expect(apiv1.readQuote(e, 'nope')).rejects.toMatchObject({ code: 'invalid_quote_id' })
   })
+  it('rejects a correctly signed quote with values the API never issues', async () => {
+    for (const bad of [{ s: 9999 }, { r: 'houdini' }, { a: '-1' }, { o: '0' }, { o: 'abc' }, { a: 1 }]) {
+      const id = await apiv1.signQuote(e, { ...payload(), ...bad })
+      await expect(apiv1.readQuote(e, id)).rejects.toMatchObject({ code: 'invalid_quote_id' })
+    }
+  })
   it('expires', async () => {
     const id = await apiv1.signQuote(e, { ...payload(), x: Date.now() - 1 })
     await expect(apiv1.readQuote(e, id)).rejects.toMatchObject({ status: 410, code: 'quote_expired' })

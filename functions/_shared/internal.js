@@ -22,6 +22,8 @@ export function useServerFetch(env) {
     if (typeof url === 'string' && url.startsWith('/api/') && !url.startsWith('/api/v1/')) {
       const request = markInternal(new Request(ORIGIN + url, opts))
       const path = new URL(request.url).pathname.slice('/api/'.length).split('/').filter(Boolean).map((s) => decodeURIComponent(s))
+      // An encoded "/" or a dot segment inside a value must never change which upstream path is called
+      if (path.some((seg) => /[\/\\]/.test(seg) || seg === '.' || seg === '..')) return Promise.resolve(new Response(JSON.stringify({ message: 'Bad path' }), { status: 400, headers: { 'content-type': 'application/json' } }))
       return proxy({ request, env: envRef, params: { path }, waitUntil: (p) => { if (p && p.catch) p.catch(() => {}) } })
     }
     return realFetch(input, opts)
