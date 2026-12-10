@@ -167,6 +167,7 @@ describe('GET /api/v1/quote', () => {
     for (let i = 0; i < 31; i++) last = await quoteH.onRequestGet({ request: get('/api/v1/quote?from=BTC.BTC&to=ETH.ETH&amount=0.1', ip), env: env() })
     expect(last.status).toBe(429)
     expect(last.headers.get('retry-after')).toBe('60')
+    expect((await last.json()).error.retry_after_seconds).toBe(60)
   })
 })
 

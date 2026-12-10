@@ -46,7 +46,7 @@ export function overLimit(request, bucket, max) {
   if (hits.size > 10_000) for (const [k, v] of hits) if (now - v.t > 60_000) hits.delete(k)
   return h.n > max
 }
-export const limitedResponse = () => new Response(JSON.stringify({ error: { code: 'rate_limited', message: 'Too many requests. Wait a minute and try again.' } }), { status: 429, headers: { ...BASE_HEADERS, 'cache-control': 'no-store', 'retry-after': '60' } })
+export const limitedResponse = () => new Response(JSON.stringify({ error: { code: 'rate_limited', message: 'Too many requests. Wait a minute and try again.', retry_after_seconds: 60 } }), { status: 429, headers: { ...BASE_HEADERS, 'cache-control': 'no-store', 'retry-after': '60' } })
 
 // The emergency pause switch (same source as the site), plus routes this caller can't use from where they are.
 export async function pauseFor(request, env) {
