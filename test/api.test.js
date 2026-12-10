@@ -100,7 +100,12 @@ describe('signed quotes', () => {
     const [body, sig] = id.split('.')
     const forged = Buffer.from(JSON.stringify({ ...payload(), o: '900000000' })).toString('base64url')
     await expect(apiv1.readQuote(e, `${forged}.${sig}`)).rejects.toMatchObject({ status: 400, code: 'invalid_quote_id' })
-    await expect(apiv1.readQuote(e, `${body}.${sig.slice(0, -1)}${sig.endsWith('A') ? 'B' : 'A'}`)).rejects.toMatchObject({ code: 'invalid_quote_id' })
+    // Any change to the signature fails, including a different spelling of the same bytes in the last character
+    const flip = (c) => (c === 'A' ? 'Q' : 'A')
+    await expect(apiv1.readQuote(e, `${body}.${flip(sig[0])}${sig.slice(1)}`)).rejects.toMatchObject({ code: 'invalid_quote_id' })
+    const last = sig.at(-1)
+    const alias = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'['ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'.indexOf(last) ^ 1]
+    await expect(apiv1.readQuote(e, `${body}.${sig.slice(0, -1)}${alias}`)).rejects.toMatchObject({ code: 'invalid_quote_id' })
     await expect(apiv1.readQuote({ API_SECRET: 's2' }, id)).rejects.toMatchObject({ code: 'invalid_quote_id' })
     await expect(apiv1.readQuote(e, 'nope')).rejects.toMatchObject({ code: 'invalid_quote_id' })
   })

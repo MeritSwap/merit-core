@@ -88,7 +88,8 @@ export async function readQuote(env, token) {
   const key = await hmacKey(env)
   if (!key) throw new ApiError(503, 'not_configured', 'Opening swaps through the API isn\'t available right now.')
   let valid = false
-  try { valid = await crypto.subtle.verify('HMAC', key, unb64u(m[2]), enc.encode(m[1])) } catch { valid = false }
+  // The signature must also be written the one canonical way (the last base64 character carries 2 unused bits)
+  try { const sig = unb64u(m[2]); valid = b64u(sig) === m[2] && await crypto.subtle.verify('HMAC', key, sig, enc.encode(m[1])) } catch { valid = false }
   if (!valid) throw new ApiError(400, 'invalid_quote_id', 'quote_id isn\'t valid. Get a new one from GET /api/v1/quote.')
   let p
   try { p = JSON.parse(new TextDecoder().decode(unb64u(m[1]))) } catch { throw new ApiError(400, 'invalid_quote_id', 'quote_id isn\'t valid. Get a new one from GET /api/v1/quote.') }

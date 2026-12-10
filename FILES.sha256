@@ -3,7 +3,7 @@
 1b01d3ddc7e06e159dd315339fd88600ed6d7c8a74e6a0f748e676e5d40b3719  api/1click/[...path].js
 5dff04012846ecf406727124265ca66b302e489609d01c34a9c9779c1d63f354  api/relay/[...path].js
 7c91bf51dfb02dd72a82bc3b3102aa2a9b27aaf8c3eb4261dbf5e2d1752784a4  functions/_shared/admin.js
-476d8a2f5dd9326d36b5795dab47d66ab97452b144198063b70d65baf6355202  functions/_shared/apiv1.js
+a6256f226f5cdccc55ee34bbd906f96964716337d8e74a185048693aae4f329d  functions/_shared/apiv1.js
 ad0ab453500b2a73af8002bbc5272b844abf1988bf2fc0a603ae1ec5ff84aa89  functions/_shared/internal-mark.js
 d2dc3a7f1be8c42090835fafd2e43b0d2d078d27bad52926120769f50d06fffa  functions/_shared/internal.js
 73adb6a50c1534ce491e8cf4f4fb04ba76a0d5c50d37fe0c08383cb5b414a437  functions/_shared/meta.js
