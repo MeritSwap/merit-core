@@ -6,10 +6,10 @@ import { setup, ok, asResponse, overLimit, limitedResponse, preflight, pauseFor,
 
 export const onRequestOptions = preflight
 
-export async function onRequestGet({ request, env }) {
+export async function onRequestGet({ request, env, waitUntil }) {
   if (overLimit(request, 'quote', 30)) return limitedResponse()
   try {
-    setup(env)
+    setup(env, request, waitUntil)
     const q = new URL(request.url).searchParams
     // Cheap checks first: bad input is answered without asking any route
     const amount = parseAmount(q.get('amount'))

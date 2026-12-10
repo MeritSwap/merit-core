@@ -30,6 +30,14 @@ function networks() {
   return netsPromise;
 }
 
+// Networks Merit uses, with only the fields used here (engine.js snapshot); restored with layerswapSeed on the server
+export async function layerswapNetworksSlim() {
+  const names = new Set(Object.values(NET));
+  return (await networks()).filter((n) => names.has(n.name))
+    .map((n) => ({ name: n.name, tokens: (n.tokens || []).map((t) => ({ symbol: t.symbol, contract: t.contract || null, decimals: t.decimals })) }));
+}
+export function layerswapSeed(list) { if (Array.isArray(list)) netsPromise = Promise.resolve(list); }
+
 // Same network + same contract (native coin: no contract and the network's own symbol). The symbol alone isn't enough.
 function match(nets, a) {
   const net = nets.find((n) => n.name === NET[a.chain]);

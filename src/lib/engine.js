@@ -6,10 +6,10 @@
 import { EXTRA_ASSETS } from "../config";
 import { fetchAssets, fetchMemolessAssets, fetchInbound, fetchQuote, parseAsset, findSwap } from "./thor";
 import { mayaPools } from "./maya";
-import { nearQuote, nearSupportedIds, nearStatus } from "./near";
-import { relayQuote, relaySupportedIds, relayStatus } from "./relay";
-import { bobQuote, bobSupportedIds, bobStatus } from "./bob";
-import { layerswapQuote, layerswapPair, layerswapSupportedIds, layerswapStatus } from "./layerswap";
+import { nearQuote, nearSupportedIds, nearStatus, tokens, nearSeed } from "./near";
+import { relayQuote, relaySupportedIds, relayStatus, relayMetaSlim, relaySeed } from "./relay";
+import { bobQuote, bobSupportedIds, bobStatus, bobRouteList, bobSeed } from "./bob";
+import { layerswapQuote, layerswapPair, layerswapSupportedIds, layerswapStatus, layerswapNetworksSlim, layerswapSeed } from "./layerswap";
 import { openDeposit, isPaused } from "./deposit";
 import { isValidAddress } from "./address";
 
@@ -78,23 +78,51 @@ function cached(key, ttlMs, fn) {
 }
 const settle = (p, fallback) => p.then((v) => v, () => fallback);
 
+// ---------- Route metadata ----------
+// What each route supports (pool lists, token lists, chains). It changes slowly, but fetching all of it takes
+// dozens of requests. The server keeps it as a snapshot (functions/_shared/meta.js) and hands it in through
+// useMetaSource, so a quote request only asks for prices. Without a source (browser), it is fetched live.
+const PIECES = {
+  thor: fetchAssets,
+  maya: mayaPools,
+  memoless: fetchMemolessAssets,
+  near: tokens,
+  relay: relayMetaSlim,
+  bob: bobRouteList,
+  layerswap: layerswapNetworksSlim,
+};
+// Fetches every piece. A piece that fails keeps its value from prev (if any) and is listed in failed.
+export async function collectMeta(prev = null) {
+  const pieces = {}, failed = [];
+  await Promise.all(Object.entries(PIECES).map(async ([k, fn]) => {
+    try { pieces[k] = await fn(); } catch { failed.push(k); pieces[k] = prev?.pieces?.[k] ?? null; }
+  }));
+  if (!Array.isArray(pieces.thor) || !pieces.thor.length) throw new Error("THORChain pools couldn't be loaded.");
+  return { t: Date.now(), pieces, failed };
+}
+let metaSource = null;
+export function useMetaSource(fn) { if (metaSource !== fn) { metaSource = fn; memo.delete("universe"); } }
+
 // Every asset any API route can send or receive, with the route lists used to pick routes for a pair.
 export function universe() {
-  return cached("universe", 10 * 60_000, async () => {
-    const [thor, maya, memoless] = await Promise.all([fetchAssets(), settle(mayaPools(), []), settle(fetchMemolessAssets(), [])]);
+  return cached("universe", metaSource ? 60_000 : 10 * 60_000, async () => {
+    const { pieces: p } = metaSource ? await metaSource() : await collectMeta();
+    // The route modules use the same data for their quotes, so they don't fetch it again
+    nearSeed(p.near); relaySeed(p.relay); bobSeed(p.bob); layerswapSeed(p.layerswap);
+    const thor = p.thor.map((a) => ({ ...a, depthUSD: a.depthUSD ?? Infinity })); // Infinity (RUNE) is stored as null
     const seen = new Set(thor.map((a) => a.id));
     const all = [...thor];
-    for (const a of [...maya, ...EXTRA_ASSETS.map((x) => ({ ...parseAsset(x.id), priceUSD: 0, depthUSD: 0 }))]) {
+    for (const a of [...(p.maya || []), ...EXTRA_ASSETS.map((x) => ({ ...parseAsset(x.id), priceUSD: 0, depthUSD: 0 }))]) {
       if (!seen.has(a.id)) { seen.add(a.id); all.push(a); }
     }
     const [near, relay, bob, layerswap] = await Promise.all([
-      settle(nearSupportedIds(all), new Set()),
-      settle(relaySupportedIds(all), { origin: new Set(), dest: new Set() }),
-      settle(bobSupportedIds(all), new Set()),
-      settle(layerswapSupportedIds(all), new Set()),
+      p.near ? settle(nearSupportedIds(all), new Set()) : new Set(),
+      p.relay ? settle(relaySupportedIds(all), { origin: new Set(), dest: new Set() }) : { origin: new Set(), dest: new Set() },
+      p.bob ? settle(bobSupportedIds(all), new Set()) : new Set(),
+      p.layerswap ? settle(layerswapSupportedIds(all), new Set()) : new Set(),
     ]);
     const thorIds = new Set(thor.map((a) => a.id));
-    const sendable = new Set(memoless.map((a) => a.id));
+    const sendable = new Set((p.memoless || []).map((a) => a.id));
     const sendRoutes = (a) => [
       thorIds.has(a.id) && sendable.has(a.id) && "thorchain", near.has(a.id) && "near", relay.origin.has(a.id) && "relay",
       a.id === "BTC.BTC" && bob.size > 0 && "bob", layerswap.has(a.id) && "layerswap",
@@ -106,7 +134,7 @@ export function universe() {
       .map((a) => ({ ...a, send: sendRoutes(a), receive: receiveRoutes(a) }))
       .filter((a) => a.send.length || a.receive.length)
       .sort((x, y) => (y.depthUSD || 0) - (x.depthUSD || 0));
-    return { assets, byId: new Map(assets.map((a) => [a.id, a])), thorIds, sendable, near, relay, bob };
+    return { assets, byId: new Map(assets.map((a) => [a.id, a])), thorIds, sendable, near, relay, bob, layerswapReady: !!p.layerswap };
   });
 }
 
@@ -135,7 +163,7 @@ export async function routesFor(from, to) {
   if (u.near.has(from.id) && u.near.has(to.id)) out.push("near");
   if (u.relay.origin.has(from.id) && u.relay.dest.has(to.id)) out.push("relay");
   if (from.id === "BTC.BTC" && u.bob.has(to.id)) out.push("bob");
-  if (await settle(layerswapPair(from, to), null)) out.push("layerswap");
+  if (u.layerswapReady && (await settle(layerswapPair(from, to), null))) out.push("layerswap");
   return out;
 }
 
@@ -165,6 +193,7 @@ export async function quoteAll({ from, to, amount, slippageBps, pause }) {
   if (from.id === to.id) throw bad("same_asset", "from and to must be different assets.");
   const routes = await routesFor(from, to);
   const results = await Promise.all(routes.map(async (route) => {
+    if (pause?.region?.includes(route)) return { route, error: "Not available in your region." };
     if (isPaused(pause, route)) return { route, error: "Paused by Merit right now." };
     try {
       const r = await withTimeout(routeQuote(route, { from, to, amount, slippageBps }), QUOTE_TIMEOUT_MS);
@@ -200,6 +229,7 @@ export function checkSwapInput({ route, from, to, destination, refundAddress }) 
 // worse than the quote minus slippage".
 export async function openSwap({ route, from, to, amount, slippageBps, expectedE8, destination, refundAddress, pause }) {
   const { dest, refund } = checkSwapInput({ route, from, to, destination, refundAddress });
+  if (pause?.region?.includes(route)) throw new ApiError(403, "region_unavailable", "This route isn't available in your region.");
   if (isPaused(pause, route)) throw new ApiError(503, "route_paused", "This route is paused right now. Request a new quote.");
   if (!(await routesFor(from, to)).includes(route)) throw new ApiError(409, "route_unavailable", "This route can't carry the pair right now. Request a new quote.");
   let ch;

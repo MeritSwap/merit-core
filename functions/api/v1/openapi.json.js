@@ -75,6 +75,7 @@ export const SPEC = {
         responses: {
           201: { description: 'Swap opened', content: { 'application/json': { schema: { $ref: '#/components/schemas/Swap' } } } },
           400: errorRef('Invalid input or quote_id'),
+          403: errorRef('This route is not available in your region'),
           409: errorRef('The price moved past slippage, or the route can no longer carry the pair. Get a new quote.'),
           410: errorRef('quote_id expired'),
           413: errorRef('Body larger than 4 KB'),

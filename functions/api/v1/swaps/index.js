@@ -26,7 +26,7 @@ async function record(env, request, ch, waitUntil) {
 export async function onRequestPost({ request, env, waitUntil }) {
   if (overLimit(request, 'swaps', 10)) return limitedResponse()
   try {
-    setup(env)
+    setup(env, request, waitUntil)
     const body = await readJson(request)
     const q = await readQuote(env, body.quote_id)
     const [from, to] = await Promise.all([findAsset(q.f, 'from'), findAsset(q.t, 'to')])

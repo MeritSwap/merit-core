@@ -30,7 +30,8 @@ const DIRECT = [
   [CONFIG.MIDGARD, "https://gateway.liquify.com/chain/thorchain_midgard"],
 ];
 async function get(url) {
-  const d = DIRECT.find(([proxy]) => url.startsWith(proxy + "/"));
+  // Direct calls are for the browser (the user's own quota); on the server the proxy is the single path
+  const d = typeof document !== "undefined" && DIRECT.find(([proxy]) => url.startsWith(proxy + "/"));
   if (d) {
     try { return await req(d[1] + url.slice(d[0].length), {}, 1); }
     catch (e) { if (!e.transient) throw e; }

@@ -47,8 +47,8 @@ async function getJson(urls, init = {}) {
 }
 
 
-async function quotes({ from_asset, to_asset, amount, slippage_bps }, env, request) {
-  setup(env)
+async function quotes({ from_asset, to_asset, amount, slippage_bps }, env, request, waitUntil) {
+  setup(env, request, waitUntil)
   const amt = parseAmount(typeof amount === 'number' ? String(amount) : amount)
   const bps = slippage_bps === undefined ? 100 : Number(slippage_bps)
   if (!Number.isInteger(bps) || bps < 10 || bps > 500) throw new Error('slippage_bps must be a whole number from 10 to 500.')
@@ -97,14 +97,16 @@ const reply = (id, result) => ({ jsonrpc: '2.0', id, result })
 const fail = (id, code, message) => ({ jsonrpc: '2.0', id, error: { code, message } })
 const CORS = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'content-type, mcp-protocol-version, mcp-session-id', 'access-control-allow-methods': 'POST, OPTIONS' }
 
-async function handle(msg, env, request) {
+async function handle(msg, env, request, ctx) {
   const { id, method, params } = msg || {}
   if (method === 'initialize') return reply(id, { protocolVersion: params?.protocolVersion || VERSION, capabilities: { tools: {} }, serverInfo: { name: 'merit', title: 'Merit cross-chain swaps', version: '1.0.0' }, instructions: 'Read-only tools for comparing native cross-chain swap prices and checking swap status. Swaps are always completed by the user on meritswap.com.' })
   if (method === 'ping') return reply(id, {})
   if (method === 'tools/list') return reply(id, { tools: TOOLS })
   if (method === 'tools/call') {
     try {
-      const out = params?.name === 'get_swap_quotes' ? await quotes(params.arguments || {}, env, request) : params?.name === 'check_swap_status' ? await status(params.arguments || {}, env) : null
+      // A quote asks every route at once; one request may carry at most two (Cloudflare caps the calls per request)
+      if (params?.name === 'get_swap_quotes' && ++ctx.quotes > 2) return reply(id, { content: [{ type: 'text', text: 'At most two get_swap_quotes calls per request. Send the rest in a new request.' }], isError: true })
+      const out = params?.name === 'get_swap_quotes' ? await quotes(params.arguments || {}, env, request, ctx.waitUntil) : params?.name === 'check_swap_status' ? await status(params.arguments || {}, env) : null
       if (!out) return fail(id, -32602, 'Unknown tool')
       return reply(id, { content: [{ type: 'text', text: JSON.stringify(out, null, 2) }], structuredContent: out })
     } catch (e) { return reply(id, { content: [{ type: 'text', text: e.message || 'Failed' }], isError: true }) }
@@ -113,7 +115,7 @@ async function handle(msg, env, request) {
   return fail(id, -32601, 'Method not found')
 }
 
-export async function onRequest({ request, env }) {
+export async function onRequest({ request, env, waitUntil }) {
   if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS })
   if (request.method !== 'POST') return new Response('Merit MCP server. POST JSON-RPC to this URL.', { status: 405, headers: { allow: 'POST', ...CORS } })
   const ip = request.headers.get('cf-connecting-ip') || 'x', now = Date.now()
@@ -123,7 +125,8 @@ export async function onRequest({ request, env }) {
   try { body = await request.json() } catch { return new Response(JSON.stringify(fail(null, -32700, 'Parse error')), { status: 400, headers: { 'content-type': 'application/json', ...CORS } }) }
   // Each message in a batch request counts separately (the limit can't be bypassed with batching)
   if (Array.isArray(body) && (h.n += Math.min(body.length, 10) - 1) > 60) return new Response(JSON.stringify(fail(null, -32000, 'Too many requests')), { status: 429, headers: { 'content-type': 'application/json', ...CORS } })
-  const out = Array.isArray(body) ? (await Promise.all(body.slice(0, 10).map((m) => handle(m, env, request)))).filter(Boolean) : await handle(body, env, request)
+  const ctx = { quotes: 0, waitUntil }
+  const out = Array.isArray(body) ? (await Promise.all(body.slice(0, 10).map((m) => handle(m, env, request, ctx)))).filter(Boolean) : await handle(body, env, request, ctx)
   if (!out || (Array.isArray(out) && !out.length)) return new Response(null, { status: 202, headers: CORS })
   return new Response(JSON.stringify(out), { headers: { 'content-type': 'application/json', ...CORS } })
 }

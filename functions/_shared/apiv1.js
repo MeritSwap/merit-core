@@ -3,6 +3,7 @@ import { ApiError } from '../../src/lib/engine.js'
 import { onRequestGet as statusGet } from '../api/status.js'
 import { bobBlocked } from '../api/[[path]].js'
 import { useServerFetch } from './internal.js'
+import { useSnapshot } from './meta.js'
 
 export const SITE = 'https://meritswap.com'
 export const QUOTE_TTL_MS = 2 * 60_000
@@ -30,8 +31,8 @@ export function asResponse(e) {
   return fail(500, 'internal_error', 'Something went wrong on our side. Please try again.')
 }
 
-// Every handler starts here: route modules on the server need the in-process proxy
-export function setup(env) { useServerFetch(env) }
+// Every handler starts here: route modules on the server need the in-process proxy and the metadata snapshot
+export function setup(env, request, waitUntil) { useServerFetch(env); useSnapshot(env, request, waitUntil) }
 
 export const callerIp = (request) => request.headers.get('cf-connecting-ip') || 'unknown'
 
@@ -53,8 +54,8 @@ export async function pauseFor(request, env) {
   try { p = await (await statusGet({ env })).json() } catch { /* if the switch can't be read, nothing extra is paused */ }
   const sources = [...new Set([...(p.sources || []), ...(p.quiet || [])])]
   // BOB Gateway isn't offered in some regions: the same rule the site's proxy applies to the caller
-  if (bobBlocked(request.cf)) sources.push('bob')
-  return { paused: !!p.paused, sources, message: p.message || '' }
+  const region = bobBlocked(request.cf) ? ['bob'] : []
+  return { paused: !!p.paused, sources: [...sources, ...region], region, message: p.message || '' }
 }
 
 // ---------- Signed quotes ----------

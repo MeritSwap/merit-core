@@ -22,6 +22,8 @@ export function tokens() {
   if (!tokensPromise) tokensPromise = call("/v0/tokens").catch((e) => { tokensPromise = null; throw e; });
   return tokensPromise;
 }
+// Server: the token list from a stored snapshot, so a request doesn't have to fetch it again (engine.js)
+export function nearSeed(list) { if (Array.isArray(list)) tokensPromise = Promise.resolve(list); }
 
 // Same chain + same symbol + (for tokens) same contract; otherwise no match
 export function match(list, a) {

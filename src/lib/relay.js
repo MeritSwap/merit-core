@@ -42,6 +42,19 @@ function meta() {
   return metaPromise;
 }
 
+// Chains and currencies with only the fields used here, small enough to store (engine.js snapshot)
+export async function relayMetaSlim() {
+  const m = await meta();
+  const cur = (l) => (l || []).map((c) => ({ address: c.address, symbol: c.symbol, decimals: c.decimals }));
+  const ids = new Set(Object.values(CHAIN));
+  return {
+    byId: Object.fromEntries(Object.entries(m.byId).filter(([id]) => ids.has(Number(id))).map(([id, c]) => [id, { id: c.id, currency: { address: c.currency?.address || "" } }])),
+    cur: Object.fromEntries(Object.entries(m.cur).map(([id, v]) => [id, { all: cur(v.all), dep: cur(v.dep) }])),
+  };
+}
+// Server: chains and currencies from a stored snapshot, so a request doesn't fetch them again
+export function relaySeed(m) { if (m && m.byId && m.cur) metaPromise = Promise.resolve(m); }
+
 // THORChain asset -> Relay currency (address case as in Relay; it matters on Solana/Tron)
 function resolve(m, a, forDeposit) {
   // Small token ("Trending"/search results in the coin list): buy only. Relay opens deposit addresses only

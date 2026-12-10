@@ -47,6 +47,10 @@ function routes() {
   return routesPromise;
 }
 
+// Stored as a list (engine.js snapshot); restored with bobSeed on the server
+export const bobRouteList = async () => [...(await routes())];
+export function bobSeed(list) { if (Array.isArray(list)) routesPromise = Promise.resolve(new Set(list)); }
+
 const tokenOf = (a) => (a.address ? a.address.toLowerCase() : ZERO);
 const supported = (set, a) => !!BOB_CHAIN[a.chain] && set.has(`${a.chain}|${tokenOf(a)}`);
 

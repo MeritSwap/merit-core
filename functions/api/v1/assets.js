@@ -12,7 +12,7 @@ export async function onRequestGet({ request, env, waitUntil }) {
     if (hit) return hit
   } catch { /* no cache: build it */ }
   try {
-    setup(env)
+    setup(env, request, waitUntil)
     const res = ok({ assets: await listAssets() }, 200, { 'cache-control': 'public, max-age=600' })
     waitUntil?.(caches.default.put(key, res.clone()).catch(() => {}))
     return res

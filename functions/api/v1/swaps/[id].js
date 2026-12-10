@@ -7,13 +7,13 @@ import { setup, ok, fail, asResponse, overLimit, limitedResponse, preflight, SIT
 export const onRequestOptions = preflight
 const ID_RE = /^[0-9A-Za-z]{16}(?:[0-9A-Za-z]{8})?$/
 
-export async function onRequestGet({ request, env, params }) {
+export async function onRequestGet({ request, env, params, waitUntil }) {
   if (overLimit(request, 'status', 60)) return limitedResponse()
   const id = String(params.id || '')
   if (!ID_RE.test(id)) return fail(400, 'invalid_swap_id', 'swap_id must be the id returned by POST /api/v1/swaps.')
   if (!env.ERRLOG) return fail(503, 'not_configured', 'Swap tracking isn\'t available right now.')
   try {
-    setup(env)
+    setup(env, request, waitUntil)
     const rec = await env.ERRLOG.get(`t:${id}`, 'json')
     const raw = rec?.track && parseTrack(rec.track)
     const o = raw && decodeTrack(rec.track)

@@ -149,6 +149,7 @@ describe('GET /api/v1/quote', () => {
     }
   })
   it('hides internal errors', async () => {
+    vi.spyOn(console, 'error').mockImplementationOnce(() => {})
     fakes.quoteAll = async () => { throw new Error('upstream key abc123 rejected') }
     const r = await quoteH.onRequestGet({ request: get('/api/v1/quote?from=BTC.BTC&to=ETH.ETH&amount=0.1'), env: env() })
     expect(r.status).toBe(500)

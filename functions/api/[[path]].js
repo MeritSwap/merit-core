@@ -251,7 +251,9 @@ export async function onRequest({ request, env, params, waitUntil }) {
   }
   // GETs are cached by URL; "static" POSTs such as token lists (Relay currencies) by a digest of the body
   const rule = CACHE.find(([sv, re]) => sv === service && re.test(path))
-  const ttl = rule && (request.method === 'GET' || rule[3] === 'post') ? rule[2] : 0
+  // In-process calls from the public API skip the edge cache: a cache read and write would each count against the
+  // request's subrequest limit, and the API keeps its own copy of the slow-changing lists (functions/_shared/meta.js)
+  const ttl = !internal && rule && (request.method === 'GET' || rule[3] === 'post') ? rule[2] : 0
   let cacheKey = null
   if (ttl) {
     const k = new URL(url.toString())
