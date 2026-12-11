@@ -76,14 +76,37 @@ export async function fetchInbound() {
   return Object.fromEntries(arr.map((x) => [x.chain, x]));
 }
 
+// THORName rules: 1 to 30 characters, letters, digits and + _ -. Names are compared in lower case.
+const THORNAME_RE = /^[a-z0-9+_-]{1,30}$/;
+export const isThorName = (s) => THORNAME_RE.test(String(s || ""));
+// An integrator's THORName must exist and must not expire within ~1 day (14400 blocks): THORChain doesn't check the
+// name when pricing, and a swap whose memo names a missing affiliate may not go through. Fails closed.
+export async function thornameActive(name) {
+  if (!isThorName(name)) return false;
+  let rec;
+  try { rec = await get(`${CONFIG.THORNODE}/thorchain/thorname/${name}`); }
+  catch (e) { if (/doesn't exist|not found/i.test(e.message || "")) return false; throw e; }
+  if (String(rec?.name || "").toLowerCase() !== name) return false;
+  const last = await get(`${CONFIG.THORNODE}/thorchain/lastblock`);
+  const height = Math.max(0, ...(Array.isArray(last) ? last : []).map((c) => Number(c?.thorchain) || 0));
+  if (!(height > 0)) throw new Error("Couldn't read THORChain's block height. Try again.");
+  return Number(rec.expire_block_height) > height + 14400;
+}
+
 // interval: blocks between parts of a streaming swap (1 = as fast as possible). A larger value spreads the swap over time.
-export async function fetchQuote({ from, to, amount1e8, destination, slippageBps, interval = 1 }) {
+// affiliate: { name, bps } for an integrator fee asked through the API; it replaces the Merit tag and is never dropped.
+export async function fetchQuote({ from, to, amount1e8, destination, slippageBps, interval = 1, affiliate = null }) {
   const p = new URLSearchParams({
     from_asset: from, to_asset: to, amount: String(amount1e8),
     streaming_interval: String(Math.max(1, Math.floor(interval))), streaming_quantity: "0",
   });
   if (slippageBps) p.set("tolerance_bps", String(slippageBps));
   if (destination) p.set("destination", destination);
+  if (affiliate) {
+    p.set("affiliate", affiliate.name);
+    p.set("affiliate_bps", String(affiliate.bps));
+    return get(`${CONFIG.THORNODE}/thorchain/quote/swap?${p}`);
+  }
   // THORName tag: even with a 0 fee the swap is attributed to Merit (volume record + eligibility for THORChain REVSHARE).
   // The user pays no extra fee. If the name somehow becomes invalid (expired etc.), the swap is tried without the tag.
   if (CONFIG.THORNAME) {

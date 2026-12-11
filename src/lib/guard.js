@@ -42,7 +42,7 @@ const THOR_SHORT = { r: "THOR.RUNE", rune: "THOR.RUNE", a: "AVAX.AVAX", b: "BTC.
   f: "BASE.ETH", g: "GAIA.ATOM", l: "LTC.LTC", o: "SOL.SOL", p: "POL.POL", s: "BSC.BNB", tr: "TRON.TRX", x: "XRP.XRP", z: "ZEC.ZEC" };
 const MAYA_SHORT = { a: "ARB.ETH", b: "BTC.BTC", c: "MAYA.CACAO", d: "DASH.DASH", e: "ETH.ETH", r: "THOR.RUNE", z: "ZEC.ZEC" };
 const BAD_MEMO = "Security check failed: the swap instructions don't match the coin you picked. Nothing was sent.";
-export function memoAssetOk(memo, toId, { maya = false } = {}) {
+export function memoAssetOk(memo, toId, { maya = false, affiliate = null } = {}) {
   const parts = noBchPrefix(memo).trim().split(":");
   const raw = String(parts[1] || "").trim(), want = String(toId || "").toUpperCase();
   if (!raw || !want) throw new Error(BAD_MEMO);
@@ -56,6 +56,12 @@ export function memoAssetOk(memo, toId, { maya = false } = {}) {
   }
   // Affiliate: none (Maya), or only Merit's own name at 0 fee
   const aff = String(parts[4] ?? "").trim(), fee = String(parts[5] ?? "").trim();
+  // With an integrator fee (API): exactly that one name at exactly that fee, nothing else
+  if (affiliate) {
+    if (parts.length !== 6 || aff.toLowerCase() !== affiliate.name || fee !== String(affiliate.bps))
+      throw new Error("Security check failed: the swap instructions don't carry the integrator fee as asked. Nothing was sent.");
+    return;
+  }
   if (parts.length > 6 || !(aff === "" || aff.toLowerCase() === "merit") || !(fee === "" || fee === "0") || (aff === "" && fee !== ""))
     throw new Error("Security check failed: the swap instructions add an unexpected fee. Nothing was sent.");
 }

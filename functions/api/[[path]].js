@@ -66,7 +66,7 @@ const CACHE = [
 // For services with a key, only the endpoints a swap needs are allowed, so the proxy can't be used for anything else
 const ALLOWED = {
   // Public nodes are also limited to the endpoints the site uses: Merit must not become a free proxy for others
-  thornode: [/^thorchain\/(inbound_addresses|mimir|vaults\/asgard|quote\/swap|quote\/limit)$/],
+  thornode: [/^thorchain\/(inbound_addresses|mimir|vaults\/asgard|quote\/swap|quote\/limit|lastblock)$/, /^thorchain\/thorname\/[a-z0-9+_-]{1,30}$/],
   midgard: [/^v2\/(pools|actions)$/],
   mayanode: [/^(quote\/swap|vaults\/asgard|inbound_addresses)$/],
   mayamidgard: [/^(pools|actions|mayachain\/inbound_addresses)$/],

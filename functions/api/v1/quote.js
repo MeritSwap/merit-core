@@ -1,4 +1,4 @@
-// GET /api/v1/quote?from=BTC.BTC&to=ETH.ETH&amount=0.1[&slippage_bps=100][&fee_bps=30&fee_near_account=you.near&fee_evm_address=0x…]
+// GET /api/v1/quote?from=BTC.BTC&to=ETH.ETH&amount=0.1[&slippage_bps=100][&fee_bps=30&fee_near_account=you.near&fee_evm_address=0x…&fee_thorname=you]
 // Live prices from every route that can carry the swap, best first. Each price comes with a quote_id that
 // POST /api/v1/swaps accepts for two minutes.
 import { findAsset, parseAmount, parseSlippage, parseFee, appFeeFor, quoteAll, fromE8, minE8, toE8, ROUTE_NAMES } from '../../../src/lib/engine.js'
@@ -30,7 +30,7 @@ export async function onRequestGet({ request, env, waitUntil }) {
     const amount = parseAmount(q.get('amount'))
     const slippageBps = parseSlippage(q.get('slippage_bps'))
     // Optional integrator fee: paid by the route to the caller's address, Merit takes no share
-    const fee = parseFee({ bps: q.get('fee_bps'), near: q.get('fee_near_account'), evm: q.get('fee_evm_address') })
+    const fee = parseFee({ bps: q.get('fee_bps'), near: q.get('fee_near_account'), evm: q.get('fee_evm_address'), thorname: q.get('fee_thorname') })
     const [from, to] = await Promise.all([findAsset(q.get('from'), 'from'), findAsset(q.get('to'), 'to')])
     const pause = await pauseFor(request, env)
     const { quotes, unavailable } = await quoteAll({ from, to, amount, slippageBps, pause, fee })

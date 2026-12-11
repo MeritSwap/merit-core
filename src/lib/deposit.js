@@ -2,7 +2,7 @@
 // BOB Gateway, Layerswap and Chainflip. Shared by the site (open.js) and the public API (engine.js), so both run
 // exactly the same checks. Chainflip's SDK is large, so its functions are passed in by the caller that needs them.
 // This file is part of Merit's open-source core (AGPL-3.0, see LICENSE and ADDITIONAL-TERMS.md).
-import { isMemolessHalted, fetchQuote, createDepositChannel, withLimit } from "./thor";
+import { isMemolessHalted, fetchQuote, createDepositChannel, withLimit, thornameActive } from "./thor";
 import { verifyThorAddress } from "./verify";
 import { nearOpen } from "./near";
 import { relayOpen } from "./relay";
@@ -12,9 +12,9 @@ import { saneDeposit, sameAmount, memoHasDest, memoAssetOk, memoLimit, notWorse,
 
 // The memo registered with THORChain's wallet-free service is the one that really runs: it must pay the user,
 // buy the picked coin, add no fee and keep at least the minimum payout we set.
-export function checkRegistered(ch, to, dest, minLim) {
+export function checkRegistered(ch, to, dest, minLim, affiliate = null) {
   memoHasDest(ch.memo, dest);
-  memoAssetOk(ch.memo, to.id);
+  memoAssetOk(ch.memo, to.id, { affiliate });
   const lim = memoLimit(ch.memo);
   if (!(minLim > 0) || !(lim >= minLim * 0.999) || lim > minLim * 1.001) throw new Error("Security check failed: the swap's minimum payout changed. Nothing was sent.");
   return ch;
@@ -33,9 +33,9 @@ function memolessHaltedError(msg) {
 // Open a deposit channel for a route. amt: the amount going to that route (called separately for each part of a split).
 // q: the quote the user saw in the confirm window. The channel is returned only if it passed every check.
 // cf: { cfQuote, cfOpenChannel } from chainflip.js, only needed for the Chainflip route.
-// appFee: { recipient, bps } for an integrator fee asked through the API (NEAR Intents and Relay only); never set on meritswap.com.
+// appFee: { recipient, bps } for an integrator fee asked through the API (NEAR Intents, Relay and THORChain); never set on meritswap.com.
 export async function openDeposit({ src, amt, q, from, to, dest, refundAddr, slippage, pause, gas = false, appFee = null }, cf = null) {
-  if (appFee && src !== "near" && src !== "relay") throw new Error("This route can't carry an integrator fee.");
+  if (appFee && !["near", "relay", "thorchain"].includes(src)) throw new Error("This route can't carry an integrator fee.");
   if (isPaused(pause, src)) throw new Error("Swaps are temporarily paused. Please try again later.");
   const sane = (ch) => saneDeposit(ch, { chain: from.chain, dest, refundAddr });
   // Every route except THORChain (which rounds on purpose, handled below) must ask for exactly the confirmed amount
@@ -70,11 +70,14 @@ export async function openDeposit({ src, amt, q, from, to, dest, refundAddr, sli
   }
   if (src === "thorchain") {
     if (await isMemolessHalted()) throw memolessHaltedError("Wallet-free swaps are paused by THORChain right now. Please try again later.");
+    // Integrator fee: paid by THORChain to the app's THORName, which must still be active
+    const thorAff = appFee ? { name: appFee.recipient, bps: appFee.bps } : null;
+    if (thorAff && !(await thornameActive(thorAff.name))) throw new Error("The integrator's THORName isn't active, so this swap can't carry its fee. Nothing was sent.");
     // Fresh price + memo with the recipient address
-    const tq = await fetchQuote({ from: from.id, to: to.id, amount1e8: Math.round(Number(amt) * 1e8), destination: dest, interval: q?.streamInterval || 1 });
+    const tq = await fetchQuote({ from: from.id, to: to.id, amount1e8: Math.round(Number(amt) * 1e8), destination: dest, interval: q?.streamInterval || 1, affiliate: thorAff });
     if (!tq.memo) throw new Error("Quote is missing swap instructions. Try again.");
     memoHasDest(tq.memo, dest);
-    memoAssetOk(tq.memo, to.id);
+    memoAssetOk(tq.memo, to.id, { affiliate: thorAff });
     // The fresh quote must not be below the minimum the user confirmed (same rule as every other route)
     notWorse({ expectedOut: Number(tq.expected_amount_out) / 1e8 }, q, slippage);
     if ((tq.fees?.slippage_bps || 0) > slippage) throw new Error("Price moved: impact is now above your max slippage. Lower the amount or raise max slippage.");
@@ -82,7 +85,7 @@ export async function openDeposit({ src, amt, q, from, to, dest, refundAddr, sli
     let minLim = Number(tq.expected_amount_out) * (1 - slippage / 10000);
     let memo = withLimit(tq.memo, minLim);
     memoHasDest(memo, dest); // the rewritten memo is checked again before it is used
-    let ch = checkRegistered(sane(await createDepositChannel({ asset: from.id, memo, amount: amt, dest })), to, dest, minLim);
+    let ch = checkRegistered(sane(await createDepositChannel({ asset: from.id, memo, amount: amt, dest })), to, dest, minLim, thorAff);
     let fq = tq;
     // Wallet-free deposits carry a swap reference in the last digits of the amount, so THORChain rounds the
     // amount to send (on BTC up to ~0.001 above what was entered). The user must never be asked for a very
@@ -96,15 +99,15 @@ export async function openDeposit({ src, amt, q, from, to, dest, refundAddr, sli
     }
     if (need > asked * 1.005) {
       // Re-price for the amount that will really be sent and register that memo (its limit fits the new amount)
-      fq = await fetchQuote({ from: from.id, to: to.id, amount1e8: Math.round(need * 1e8), destination: dest, interval: q?.streamInterval || 1 });
+      fq = await fetchQuote({ from: from.id, to: to.id, amount1e8: Math.round(need * 1e8), destination: dest, interval: q?.streamInterval || 1, affiliate: thorAff });
       if (!fq.memo) throw new Error("Quote is missing swap instructions. Try again.");
       memoHasDest(fq.memo, dest);
-      memoAssetOk(fq.memo, to.id);
+      memoAssetOk(fq.memo, to.id, { affiliate: thorAff });
       notWorse({ expectedOut: Number(fq.expected_amount_out) / 1e8 }, q, slippage);
       if ((fq.fees?.slippage_bps || 0) > slippage) throw new Error("Price moved: impact is now above your max slippage. Lower the amount or raise max slippage.");
       minLim = Number(fq.expected_amount_out) * (1 - slippage / 10000);
       memo = withLimit(fq.memo, minLim);
-      ch = checkRegistered(sane(await createDepositChannel({ asset: from.id, memo, amount: need, dest })), to, dest, minLim);
+      ch = checkRegistered(sane(await createDepositChannel({ asset: from.id, memo, amount: need, dest })), to, dest, minLim, thorAff);
       if (Number(ch.amount) > need * 1.25) throw new Error("Couldn't calculate the deposit amount. Try again.");
       ch = { ...ch, adjustedFrom: String(amt) };
     }

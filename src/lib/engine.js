@@ -4,7 +4,7 @@
 // relative /api/... paths these modules call are answered in-process by Merit's proxy (functions/_shared/internal.js).
 // This file is part of Merit's open-source core (AGPL-3.0, see LICENSE and ADDITIONAL-TERMS.md).
 import { EXTRA_ASSETS } from "../config";
-import { fetchAssets, fetchMemolessAssets, fetchInbound, fetchQuote, parseAsset, findSwap } from "./thor";
+import { fetchAssets, fetchMemolessAssets, fetchInbound, fetchQuote, parseAsset, findSwap, isThorName, thornameActive } from "./thor";
 import { mayaPools } from "./maya";
 import { nearQuote, nearSupportedIds, nearStatus, tokens, nearSeed } from "./near";
 import { relayQuote, relaySupportedIds, relayStatus, relayMetaSlim, relaySeed } from "./relay";
@@ -68,17 +68,19 @@ const normId = (v) => String(v ?? "").trim().toUpperCase();
 
 // ---------- Integrator fee (API only) ----------
 // An app using the API can add its own fee of up to 1%. The route pays it straight to the app's address; Merit takes
-// no share and never holds it. Only NEAR Intents (to a NEAR account) and Relay (to an EVM claim address) can carry it.
+// no share and never holds it. NEAR Intents (to a NEAR account), Relay (to an EVM claim address) and THORChain (to a
+// THORName, in the swap memo) can carry it.
 export const FEE_MAX_BPS = 100;
-export const FEE_ROUTES = ["near", "relay"];
+export const FEE_ROUTES = ["near", "relay", "thorchain"];
+const FEE_PARAM = { near: "fee_near_account", relay: "fee_evm_address", thorchain: "fee_thorname" };
 const NEAR_ACCOUNT_RE = /^(?=.{2,64}$)(?:(?:[a-z\d]+[-_])*[a-z\d]+\.)*(?:[a-z\d]+[-_])*[a-z\d]+$/;
 const isNearAccount = (s) => NEAR_ACCOUNT_RE.test(s) || /^[0-9a-f]{64}$/.test(s) || /^0x[0-9a-f]{40}$/.test(s);
 const isEvmAddress = (s) => /^0x[0-9a-fA-F]{40}$/.test(s) && !/^0x0{40}$/i.test(s);
-// { bps, near, evm } or null when no fee was asked for
-export function parseFee({ bps, near, evm }) {
+// { bps, near, evm, thorname } or null when no fee was asked for
+export function parseFee({ bps, near, evm, thorname }) {
   const has = (v) => v !== undefined && v !== null && String(v).trim() !== "";
   if (!has(bps) || Number(bps) === 0) {
-    if (has(near) || has(evm)) throw bad("invalid_fee", "fee_near_account and fee_evm_address only apply with a fee_bps above 0.");
+    if (has(near) || has(evm) || has(thorname)) throw bad("invalid_fee", "fee_near_account, fee_evm_address and fee_thorname only apply with a fee_bps above 0.");
     return null;
   }
   const n = Number(bps);
@@ -86,14 +88,17 @@ export function parseFee({ bps, near, evm }) {
   const nearAcct = has(near) ? String(near).trim().toLowerCase() : "", evmAddr = has(evm) ? String(evm).trim() : "";
   if (nearAcct && !isNearAccount(nearAcct)) throw bad("invalid_fee", "fee_near_account must be a NEAR account (name.near, a 64-character implicit account or a 0x address).");
   if (evmAddr && !isEvmAddress(evmAddr)) throw bad("invalid_fee", "fee_evm_address must be a 0x EVM address.");
-  if (!nearAcct && !evmAddr) throw bad("invalid_fee", "With fee_bps, give fee_near_account (NEAR Intents pays it) and/or fee_evm_address (Relay pays it).");
-  return { bps: n, near: nearAcct || null, evm: evmAddr || null };
+  const tn = has(thorname) ? String(thorname).trim().toLowerCase() : "";
+  if (tn && !isThorName(tn)) throw bad("invalid_fee", "fee_thorname must be a THORName: 1 to 30 letters, digits, + _ or -.");
+  if (!nearAcct && !evmAddr && !tn) throw bad("invalid_fee", "With fee_bps, give at least one of fee_near_account (NEAR Intents pays it), fee_evm_address (Relay pays it) and fee_thorname (THORChain pays it).");
+  return { bps: n, near: nearAcct || null, evm: evmAddr || null, thorname: tn || null };
 }
 // The fee a route is asked to add, or null if that route can't pay this caller
 export function appFeeFor(route, fee) {
   if (!fee) return null;
   if (route === "near" && fee.near) return { recipient: fee.near, bps: fee.bps };
   if (route === "relay" && fee.evm) return { recipient: fee.evm, bps: fee.bps };
+  if (route === "thorchain" && fee.thorname) return { recipient: fee.thorname, bps: fee.bps };
   return null;
 }
 
@@ -208,9 +213,11 @@ async function routeQuote(route, { from, to, amount, slippageBps, fee }) {
     const ib = await settle(inbound(), {});
     const halted = [from.chain, to.chain].find((c) => ib[c]?.halted || ib[c]?.chain_trading_paused);
     if (halted) throw new Error(`${halted} is paused on THORChain right now.`);
-    const q = await fetchQuote({ from: from.id, to: to.id, amount1e8: toE8(amount).toString() });
+    const affiliate = appFee ? { name: appFee.recipient, bps: appFee.bps } : null;
+    if (affiliate && !(await thornameActive(affiliate.name))) throw new Error("fee_thorname isn't a registered THORName, or it expires within a day.");
+    const q = await fetchQuote({ from: from.id, to: to.id, amount1e8: toE8(amount).toString(), affiliate });
     if ((q.fees?.slippage_bps || 0) > slippageBps) throw new Error("Price impact is above slippage_bps. Use a smaller amount or a higher slippage_bps.");
-    return { expectedE8: BigInt(q.expected_amount_out), seconds: Number(q.total_swap_seconds) || null };
+    return { expectedE8: BigInt(q.expected_amount_out), seconds: Number(q.total_swap_seconds) || null, ...(affiliate ? { feeShareBps: affiliate.bps } : {}) };
   }
   const q = route === "near" ? await nearQuote({ from, to, amount, slippageBps, appFee })
     : route === "relay" ? await relayQuote({ from, to, amount, appFee })
@@ -228,7 +235,7 @@ export async function quoteAll({ from, to, amount, slippageBps, pause, fee = nul
     if (pause?.region?.includes(route)) return { route, error: "Not available in your region." };
     if (isPaused(pause, route)) return { route, error: "Paused by Merit right now." };
     // With an integrator fee, only routes that can pay it are priced, so every quote returned carries the fee
-    if (fee && !appFeeFor(route, fee)) return { route, error: FEE_ROUTES.includes(route) ? `Give ${route === "near" ? "fee_near_account" : "fee_evm_address"} to use this route with a fee.` : "This route can't carry an integrator fee." };
+    if (fee && !appFeeFor(route, fee)) return { route, error: FEE_ROUTES.includes(route) ? `Give ${FEE_PARAM[route]} to use this route with a fee.` : "This route can't carry an integrator fee." };
     try {
       const r = await withTimeout(routeQuote(route, { from, to, amount, slippageBps, fee }), QUOTE_TIMEOUT_MS);
       if (!(r.expectedE8 > 0n)) return { route, error: "No price for this amount." };
@@ -273,7 +280,8 @@ export async function openSwap({ route, from, to, amount, slippageBps, expectedE
     ch = await openDeposit({ src: route, amt: amount, q: { expected_amount_out: String(expectedE8) }, from, to, dest, refundAddr: refund, slippage: slippageBps, pause, appFee });
   } catch (e) {
     const msg = String(e?.message || "The route couldn't open the swap.").slice(0, 300);
-    const status = /^Security check failed/.test(msg) ? 502 : /price moved|impact/i.test(msg) ? 409 : 502;
+    // 422, not 502: Cloudflare swaps a 502 for its own HTML page, so callers would never see this message
+    const status = /price moved|impact/i.test(msg) ? 409 : 422;
     throw new ApiError(status, status === 409 ? "price_moved" : "route_error", msg, e?.suggestAmount ? { suggest_amount: fromE8(toE8(String(e.suggestAmount))) } : {});
   }
   return { ...ch, source: route, from, to, dest, refundAddr: refund };
