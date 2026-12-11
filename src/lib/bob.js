@@ -79,7 +79,7 @@ const sats = (amount) => {
 const PLACEHOLDER_EVM = "0x000000000000000000000000000000000000dEaD";
 const PLACEHOLDER_BTC = "bc1qg3g8m2uwewjv5t0x2ggtv9p05glzf3kueeggef";
 
-function params({ to, amount, dest, refundAddr, slippageBps }) {
+function params({ to, amount, dest, refundAddr, slippageBps, appFee = null }) {
   const q = new URLSearchParams({
     srcChain: "bitcoin", dstChain: BOB_CHAIN[to.chain],
     srcToken: ZERO, dstToken: to.address || ZERO,
@@ -87,7 +87,36 @@ function params({ to, amount, dest, refundAddr, slippageBps }) {
     refundAddress: refundAddr || PLACEHOLDER_BTC,
   });
   if (slippageBps) q.set("slippage", String(slippageBps));
+  // Integrator fee (API only): BOB pays it to this EVM address, in USDT on Ethereum
+  if (appFee) q.set("affiliates", `${appFee.recipient}:${appFee.bps}`);
   return q;
+}
+
+// Integrator fee check. With a fee: the signed quote pays exactly one affiliate, the caller's address, about fee_bps of
+// the BTC sent. Without one: no affiliate is paid anything. Anything we can't read fails closed.
+function checkAffiliates(o, appFee, amount) {
+  const list = Array.isArray(o?.affiliates) ? o.affiliates : [];
+  const paid = list.filter((a) => { try { return BigInt(a?.fee?.amount ?? 0) > 0n; } catch { return true; } });
+  if (!appFee) {
+    if (paid.length) throw new Error("Security check failed: the quote carries a fee we didn't ask for. Nothing was sent.");
+    return;
+  }
+  const bad = () => new Error("Security check failed: the quote doesn't carry the integrator fee as asked. Nothing was sent.");
+  if (list.length !== 1 || !sameAddr(list[0]?.address, appFee.recipient)) throw bad();
+  const f = list[0].fee || {};
+  let feeAmt;
+  try { feeAmt = BigInt(f.amount); } catch { throw bad(); }
+  let ratio;
+  if (String(f.chain || "").toLowerCase() === "bitcoin") {
+    // Shown in sats: compare with fee_bps of the BTC sent
+    const want = (BigInt(sats(amount)) * BigInt(appFee.bps)) / 10000n;
+    ratio = want > 0n ? Number(feeAmt) / Number(want) : 0;
+  } else {
+    // Shown in another token: compare its USD value with fee_bps of the BTC sent
+    const usdIn = Number(o.inputAmount?.usd), usdFee = Number(f.usd);
+    ratio = usdIn > 0 && usdFee > 0 ? usdFee / ((usdIn * appFee.bps) / 10000) : 0;
+  }
+  if (!(ratio > 0.97 && ratio < 1.03)) throw bad();
 }
 
 function friendly(e) {
@@ -112,11 +141,12 @@ function read(q, to) {
   return { o, dec, usdOut };
 }
 
-export async function bobQuote({ from, to, amount, dest, slippageBps }) {
+export async function bobQuote({ from, to, amount, dest, slippageBps, appFee = null }) {
   if (from.chain !== "BTC" || from.id !== "BTC.BTC") { const e = new Error("BOB Gateway only swaps from native BTC"); e.unsupported = true; throw e; }
   let q;
-  try { q = await call(`v4/get-quote?${params({ to, amount, dest, slippageBps })}`); } catch (e) { throw friendly(e); }
+  try { q = await call(`v4/get-quote?${params({ to, amount, dest, slippageBps, appFee })}`); } catch (e) { throw friendly(e); }
   const { o, dec, usdOut } = read(q, to);
+  if (appFee) checkAffiliates(o, appFee, amount);
   return {
     source: "bob",
     expected_amount_out: to1e8(o.outputAmount.amount, dec),
@@ -128,14 +158,15 @@ export async function bobQuote({ from, to, amount, dest, slippageBps }) {
 }
 
 // Real swap: quote → order. Gateway provides a BTC address for each order; the user sends the amount there.
-export async function bobOpen({ from, to, amount, dest, refundAddr, slippageBps }) {
+export async function bobOpen({ from, to, amount, dest, refundAddr, slippageBps, appFee = null }) {
   if (!dest || !refundAddr) throw new Error("Recipient and refund addresses are required.");
   let q;
-  try { q = await call(`v4/get-quote?${params({ to, amount, dest, refundAddr, slippageBps })}`); } catch (e) { throw friendly(e); }
+  try { q = await call(`v4/get-quote?${params({ to, amount, dest, refundAddr, slippageBps, appFee })}`); } catch (e) { throw friendly(e); }
   const { o, dec } = read(q, to);
   // Security: is the quote for the recipient/amount we asked for?
   if (!sameAddr(o.recipient, dest)) throw new Error("Security check failed: the quote's recipient doesn't match yours. Nothing was sent.");
   if (String(o.inputAmount?.amount) !== sats(amount)) throw new Error("Security check failed: the quote amount doesn't match. Nothing was sent.");
+  checkAffiliates(o, appFee, amount);
   let order;
   try { order = await call("v4/create-order", { onramp: o }); } catch (e) { throw friendly(e); }
   // API field names are snake_case (order_id, op_return_data); the SDK converts them to camelCase

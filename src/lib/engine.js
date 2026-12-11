@@ -68,11 +68,11 @@ const normId = (v) => String(v ?? "").trim().toUpperCase();
 
 // ---------- Integrator fee (API only) ----------
 // An app using the API can add its own fee of up to 1%. The route pays it straight to the app's address; Merit takes
-// no share and never holds it. NEAR Intents (to a NEAR account), Relay (to an EVM claim address) and THORChain (to a
-// THORName, in the swap memo) can carry it.
+// no share and never holds it. NEAR Intents (to a NEAR account), Relay (to an EVM claim address), THORChain (to a
+// THORName, in the swap memo) and BOB Gateway (to an EVM address, in USDT on Ethereum) can carry it.
 export const FEE_MAX_BPS = 100;
-export const FEE_ROUTES = ["near", "relay", "thorchain"];
-const FEE_PARAM = { near: "fee_address", relay: "fee_address", thorchain: "fee_thorname" };
+export const FEE_ROUTES = ["near", "relay", "thorchain", "bob"];
+const FEE_PARAM = { near: "fee_address", relay: "fee_address", thorchain: "fee_thorname", bob: "fee_address" };
 const NEAR_ACCOUNT_RE = /^(?=.{2,64}$)(?:(?:[a-z\d]+[-_])*[a-z\d]+\.)*(?:[a-z\d]+[-_])*[a-z\d]+$/;
 const isNearAccount = (s) => NEAR_ACCOUNT_RE.test(s) || /^[0-9a-f]{64}$/.test(s) || /^0x[0-9a-f]{40}$/.test(s);
 const isEvmAddress = (s) => /^0x[0-9a-fA-F]{40}$/.test(s) && !/^0x0{40}$/i.test(s);
@@ -94,14 +94,14 @@ export function parseFee({ bps, near, evm, thorname, address }) {
   if (evmAddr && !isEvmAddress(evmAddr)) throw bad("invalid_fee", "fee_evm_address must be a 0x EVM address.");
   const tn = has(thorname) ? String(thorname).trim().toLowerCase() : "";
   if (tn && !isThorName(tn)) throw bad("invalid_fee", "fee_thorname must be a THORName: 1 to 30 letters, digits, + _ or -.");
-  if (!nearAcct && !evmAddr && !tn) throw bad("invalid_fee", "With fee_bps, give fee_address (an EVM address: NEAR Intents and Relay pay it) and/or fee_thorname (THORChain pays it).");
+  if (!nearAcct && !evmAddr && !tn) throw bad("invalid_fee", "With fee_bps, give fee_address (an EVM address: NEAR Intents, Relay and BOB Gateway pay it) and/or fee_thorname (THORChain pays it).");
   return { bps: n, near: nearAcct || null, evm: evmAddr || null, thorname: tn || null };
 }
 // The fee a route is asked to add, or null if that route can't pay this caller
 export function appFeeFor(route, fee) {
   if (!fee) return null;
   if (route === "near" && fee.near) return { recipient: fee.near, bps: fee.bps };
-  if (route === "relay" && fee.evm) return { recipient: fee.evm, bps: fee.bps };
+  if ((route === "relay" || route === "bob") && fee.evm) return { recipient: fee.evm, bps: fee.bps };
   if (route === "thorchain" && fee.thorname) return { recipient: fee.thorname, bps: fee.bps };
   return null;
 }
@@ -225,7 +225,7 @@ async function routeQuote(route, { from, to, amount, slippageBps, fee }) {
   }
   const q = route === "near" ? await nearQuote({ from, to, amount, slippageBps, appFee })
     : route === "relay" ? await relayQuote({ from, to, amount, appFee })
-    : route === "bob" ? await bobQuote({ from, to, amount, slippageBps })
+    : route === "bob" ? await bobQuote({ from, to, amount, slippageBps, appFee })
     : await layerswapQuote({ from, to, amount, slippageBps });
   if (q.belowMinOnly) throw new Error(minMessage(q.recommended_min_amount_in, from));
   return { expectedE8: BigInt(q.expected_amount_out || 0), seconds: Number(q.total_swap_seconds) || null, ...(appFee ? { feeShareBps: q.appFeeShareBps ?? appFee.bps } : {}) };

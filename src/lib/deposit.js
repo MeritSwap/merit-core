@@ -33,9 +33,9 @@ function memolessHaltedError(msg) {
 // Open a deposit channel for a route. amt: the amount going to that route (called separately for each part of a split).
 // q: the quote the user saw in the confirm window. The channel is returned only if it passed every check.
 // cf: { cfQuote, cfOpenChannel } from chainflip.js, only needed for the Chainflip route.
-// appFee: { recipient, bps } for an integrator fee asked through the API (NEAR Intents, Relay and THORChain); never set on meritswap.com.
+// appFee: { recipient, bps } for an integrator fee asked through the API (NEAR Intents, Relay, THORChain and BOB Gateway); never set on meritswap.com.
 export async function openDeposit({ src, amt, q, from, to, dest, refundAddr, slippage, pause, gas = false, appFee = null }, cf = null) {
-  if (appFee && !["near", "relay", "thorchain"].includes(src)) throw new Error("This route can't carry an integrator fee.");
+  if (appFee && !["near", "relay", "thorchain", "bob"].includes(src)) throw new Error("This route can't carry an integrator fee.");
   if (isPaused(pause, src)) throw new Error("Swaps are temporarily paused. Please try again later.");
   const sane = (ch) => saneDeposit(ch, { chain: from.chain, dest, refundAddr });
   // Every route except THORChain (which rounds on purpose, handled below) must ask for exactly the confirmed amount
@@ -43,7 +43,7 @@ export async function openDeposit({ src, amt, q, from, to, dest, refundAddr, sli
   const base = { from, to, dest, refundAddr };
 
   if (src === "relay") return { ...notWorse(exact(await relayOpen({ from, to, amount: amt, dest, refundAddr, gas, appFee })), q, slippage), ...base, quote: q };
-  if (src === "bob") return { ...notWorse(exact(await bobOpen({ from, to, amount: amt, dest, refundAddr, slippageBps: slippage })), q, slippage), ...base, quote: q };
+  if (src === "bob") return { ...notWorse(exact(await bobOpen({ from, to, amount: amt, dest, refundAddr, slippageBps: slippage, appFee })), q, slippage), ...base, quote: q };
   // NEAR Intents: a confidential quote (q.conf) opens a confidential deposit, so the swap runs where it was priced.
   // If NEAR won't open it confidentially for this recipient, a normal deposit is opened instead; the payout check below
   // still compares it with the amount the user confirmed, so it can't pay less than that allows.
