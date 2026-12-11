@@ -72,25 +72,29 @@ const normId = (v) => String(v ?? "").trim().toUpperCase();
 // THORName, in the swap memo) can carry it.
 export const FEE_MAX_BPS = 100;
 export const FEE_ROUTES = ["near", "relay", "thorchain"];
-const FEE_PARAM = { near: "fee_near_account", relay: "fee_evm_address", thorchain: "fee_thorname" };
+const FEE_PARAM = { near: "fee_address", relay: "fee_address", thorchain: "fee_thorname" };
 const NEAR_ACCOUNT_RE = /^(?=.{2,64}$)(?:(?:[a-z\d]+[-_])*[a-z\d]+\.)*(?:[a-z\d]+[-_])*[a-z\d]+$/;
 const isNearAccount = (s) => NEAR_ACCOUNT_RE.test(s) || /^[0-9a-f]{64}$/.test(s) || /^0x[0-9a-f]{40}$/.test(s);
 const isEvmAddress = (s) => /^0x[0-9a-fA-F]{40}$/.test(s) && !/^0x0{40}$/i.test(s);
-// { bps, near, evm, thorname } or null when no fee was asked for
-export function parseFee({ bps, near, evm, thorname }) {
+// { bps, near, evm, thorname } or null when no fee was asked for.
+// address: one EVM address for both NEAR Intents (a 0x NEAR Intents account, managed with the same EVM wallet) and Relay.
+// fee_near_account / fee_evm_address, when given, win over it.
+export function parseFee({ bps, near, evm, thorname, address }) {
   const has = (v) => v !== undefined && v !== null && String(v).trim() !== "";
   if (!has(bps) || Number(bps) === 0) {
-    if (has(near) || has(evm) || has(thorname)) throw bad("invalid_fee", "fee_near_account, fee_evm_address and fee_thorname only apply with a fee_bps above 0.");
+    if (has(near) || has(evm) || has(thorname) || has(address)) throw bad("invalid_fee", "fee_address, fee_near_account, fee_evm_address and fee_thorname only apply with a fee_bps above 0.");
     return null;
   }
   const n = Number(bps);
   if (!Number.isInteger(n) || n < 1 || n > FEE_MAX_BPS) throw bad("invalid_fee", `fee_bps must be a whole number from 0 to ${FEE_MAX_BPS} (1%).`);
-  const nearAcct = has(near) ? String(near).trim().toLowerCase() : "", evmAddr = has(evm) ? String(evm).trim() : "";
+  const one = has(address) ? String(address).trim() : "";
+  if (one && !isEvmAddress(one)) throw bad("invalid_fee", "fee_address must be a 0x EVM address.");
+  const nearAcct = has(near) ? String(near).trim().toLowerCase() : one.toLowerCase(), evmAddr = has(evm) ? String(evm).trim() : one;
   if (nearAcct && !isNearAccount(nearAcct)) throw bad("invalid_fee", "fee_near_account must be a NEAR account (name.near, a 64-character implicit account or a 0x address).");
   if (evmAddr && !isEvmAddress(evmAddr)) throw bad("invalid_fee", "fee_evm_address must be a 0x EVM address.");
   const tn = has(thorname) ? String(thorname).trim().toLowerCase() : "";
   if (tn && !isThorName(tn)) throw bad("invalid_fee", "fee_thorname must be a THORName: 1 to 30 letters, digits, + _ or -.");
-  if (!nearAcct && !evmAddr && !tn) throw bad("invalid_fee", "With fee_bps, give at least one of fee_near_account (NEAR Intents pays it), fee_evm_address (Relay pays it) and fee_thorname (THORChain pays it).");
+  if (!nearAcct && !evmAddr && !tn) throw bad("invalid_fee", "With fee_bps, give fee_address (an EVM address: NEAR Intents and Relay pay it) and/or fee_thorname (THORChain pays it).");
   return { bps: n, near: nearAcct || null, evm: evmAddr || null, thorname: tn || null };
 }
 // The fee a route is asked to add, or null if that route can't pay this caller
