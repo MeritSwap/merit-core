@@ -1,10 +1,25 @@
-// GET /api/v1/quote?from=BTC.BTC&to=ETH.ETH&amount=0.1[&slippage_bps=100]
+// GET /api/v1/quote?from=BTC.BTC&to=ETH.ETH&amount=0.1[&slippage_bps=100][&fee_bps=30&fee_near_account=you.near&fee_evm_address=0x…]
 // Live prices from every route that can carry the swap, best first. Each price comes with a quote_id that
 // POST /api/v1/swaps accepts for two minutes.
-import { findAsset, parseAmount, parseSlippage, quoteAll, fromE8, minE8, ROUTE_NAMES } from '../../../src/lib/engine.js'
+import { findAsset, parseAmount, parseSlippage, parseFee, appFeeFor, quoteAll, fromE8, minE8, toE8, ROUTE_NAMES } from '../../../src/lib/engine.js'
 import { setup, ok, asResponse, overLimit, limitedResponse, preflight, pauseFor, signQuote, canSign, QUOTE_TTL_MS } from '../../_shared/apiv1.js'
 
 export const onRequestOptions = preflight
+
+// What the integrator fee means for one quote: the fee asked for, the part the route pays to the caller, and where.
+// The fee is taken from the input; amount_out is already net of it.
+function feeOut(r, fee, amount, from) {
+  const af = appFeeFor(r.route, fee)
+  return {
+    bps: fee.bps,
+    amount: fromE8((toE8(amount) * BigInt(fee.bps)) / 10_000n),
+    asset: from.id,
+    recipient: af.recipient,
+    paid_by: r.route,
+    your_share_bps: r.feeShareBps ?? fee.bps,
+    merit_share_bps: 0,
+  }
+}
 
 export async function onRequestGet({ request, env, waitUntil }) {
   if (overLimit(request, 'quote', 30)) return limitedResponse()
@@ -14,9 +29,11 @@ export async function onRequestGet({ request, env, waitUntil }) {
     // Cheap checks first: bad input is answered without asking any route
     const amount = parseAmount(q.get('amount'))
     const slippageBps = parseSlippage(q.get('slippage_bps'))
+    // Optional integrator fee: paid by the route to the caller's address, Merit takes no share
+    const fee = parseFee({ bps: q.get('fee_bps'), near: q.get('fee_near_account'), evm: q.get('fee_evm_address') })
     const [from, to] = await Promise.all([findAsset(q.get('from'), 'from'), findAsset(q.get('to'), 'to')])
     const pause = await pauseFor(request, env)
-    const { quotes, unavailable } = await quoteAll({ from, to, amount, slippageBps, pause })
+    const { quotes, unavailable } = await quoteAll({ from, to, amount, slippageBps, pause, fee })
     const expires = Date.now() + QUOTE_TTL_MS
     const signing = canSign(env)
     const out = await Promise.all(quotes.map(async (r) => ({
@@ -25,11 +42,13 @@ export async function onRequestGet({ request, env, waitUntil }) {
       amount_out: fromE8(r.expectedE8),
       min_amount_out: fromE8(minE8(r.expectedE8, slippageBps)),
       est_seconds: r.seconds,
-      quote_id: signing ? await signQuote(env, { v: 1, r: r.route, f: from.id, t: to.id, a: amount, s: slippageBps, o: r.expectedE8.toString(), x: expires }) : null,
+      ...(fee ? { integrator_fee: feeOut(r, fee, amount, from) } : {}),
+      quote_id: signing ? await signQuote(env, { v: 1, r: r.route, f: from.id, t: to.id, a: amount, s: slippageBps, o: r.expectedE8.toString(), x: expires, ...(fee ? { fb: fee.bps, fr: appFeeFor(r.route, fee).recipient } : {}) }) : null,
     })))
     return ok({
       from: from.id, to: to.id, amount, slippage_bps: slippageBps,
       merit_fee_bps: 0,
+      integrator_fee_bps: fee ? fee.bps : 0,
       expires_at: new Date(expires).toISOString(),
       quotes: out,
       unavailable,

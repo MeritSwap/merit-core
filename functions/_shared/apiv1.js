@@ -1,5 +1,5 @@
 // Shared parts of Merit's public API (/api/v1): responses, limits, signed quotes and the pause switch.
-import { ApiError, API_ROUTES, SLIPPAGE } from '../../src/lib/engine.js'
+import { ApiError, API_ROUTES, SLIPPAGE, FEE_MAX_BPS, FEE_ROUTES } from '../../src/lib/engine.js'
 import { onRequestGet as statusGet } from '../api/status.js'
 import { bobBlocked } from '../api/[[path]].js'
 import { useServerFetch } from './internal.js'
@@ -98,6 +98,9 @@ export async function readQuote(env, token) {
     && typeof p.a === 'string' && /^(?:0|[1-9]\d{0,11})(?:\.\d{1,18})?$/.test(p.a)
     && Number.isInteger(p.s) && p.s >= SLIPPAGE.min && p.s <= SLIPPAGE.max
     && typeof p.o === 'string' && /^[1-9]\d{0,30}$/.test(p.o) && Number.isFinite(Number(p.x))
+    // Integrator fee: absent, or a whole bps within the limit paid to one recipient on a route that can carry it
+    && (p.fb === undefined ? p.fr === undefined
+      : Number.isInteger(p.fb) && p.fb >= 1 && p.fb <= FEE_MAX_BPS && FEE_ROUTES.includes(p.r) && typeof p.fr === 'string' && p.fr.length >= 2 && p.fr.length <= 66)
   if (!okShape) throw new ApiError(400, 'invalid_quote_id', 'quote_id isn\'t valid. Get a new one from GET /api/v1/quote.')
   if (!(Number(p.x) > Date.now())) throw new ApiError(410, 'quote_expired', 'This quote has expired. Get a new one from GET /api/v1/quote.')
   return p

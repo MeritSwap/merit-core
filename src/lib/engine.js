@@ -66,6 +66,37 @@ export function parseAmount(v) {
 }
 const normId = (v) => String(v ?? "").trim().toUpperCase();
 
+// ---------- Integrator fee (API only) ----------
+// An app using the API can add its own fee of up to 1%. The route pays it straight to the app's address; Merit takes
+// no share and never holds it. Only NEAR Intents (to a NEAR account) and Relay (to an EVM claim address) can carry it.
+export const FEE_MAX_BPS = 100;
+export const FEE_ROUTES = ["near", "relay"];
+const NEAR_ACCOUNT_RE = /^(?=.{2,64}$)(?:(?:[a-z\d]+[-_])*[a-z\d]+\.)*(?:[a-z\d]+[-_])*[a-z\d]+$/;
+const isNearAccount = (s) => NEAR_ACCOUNT_RE.test(s) || /^[0-9a-f]{64}$/.test(s) || /^0x[0-9a-f]{40}$/.test(s);
+const isEvmAddress = (s) => /^0x[0-9a-fA-F]{40}$/.test(s) && !/^0x0{40}$/i.test(s);
+// { bps, near, evm } or null when no fee was asked for
+export function parseFee({ bps, near, evm }) {
+  const has = (v) => v !== undefined && v !== null && String(v).trim() !== "";
+  if (!has(bps) || Number(bps) === 0) {
+    if (has(near) || has(evm)) throw bad("invalid_fee", "fee_near_account and fee_evm_address only apply with a fee_bps above 0.");
+    return null;
+  }
+  const n = Number(bps);
+  if (!Number.isInteger(n) || n < 1 || n > FEE_MAX_BPS) throw bad("invalid_fee", `fee_bps must be a whole number from 0 to ${FEE_MAX_BPS} (1%).`);
+  const nearAcct = has(near) ? String(near).trim().toLowerCase() : "", evmAddr = has(evm) ? String(evm).trim() : "";
+  if (nearAcct && !isNearAccount(nearAcct)) throw bad("invalid_fee", "fee_near_account must be a NEAR account (name.near, a 64-character implicit account or a 0x address).");
+  if (evmAddr && !isEvmAddress(evmAddr)) throw bad("invalid_fee", "fee_evm_address must be a 0x EVM address.");
+  if (!nearAcct && !evmAddr) throw bad("invalid_fee", "With fee_bps, give fee_near_account (NEAR Intents pays it) and/or fee_evm_address (Relay pays it).");
+  return { bps: n, near: nearAcct || null, evm: evmAddr || null };
+}
+// The fee a route is asked to add, or null if that route can't pay this caller
+export function appFeeFor(route, fee) {
+  if (!fee) return null;
+  if (route === "near" && fee.near) return { recipient: fee.near, bps: fee.bps };
+  if (route === "relay" && fee.evm) return { recipient: fee.evm, bps: fee.bps };
+  return null;
+}
+
 // ---------- Cached route data (per server instance or browser tab) ----------
 const memo = new Map();
 function cached(key, ttlMs, fn) {
@@ -171,7 +202,8 @@ const withTimeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeo
 const minMessage = (e8, from) => `Below this route's minimum of ${fromE8(e8)} ${from.symbol}.`;
 
 // One route's price for the pair, normalised: { expectedE8, seconds } or a thrown error with a short reason.
-async function routeQuote(route, { from, to, amount, slippageBps }) {
+async function routeQuote(route, { from, to, amount, slippageBps, fee }) {
+  const appFee = appFeeFor(route, fee);
   if (route === "thorchain") {
     const ib = await settle(inbound(), {});
     const halted = [from.chain, to.chain].find((c) => ib[c]?.halted || ib[c]?.chain_trading_paused);
@@ -180,23 +212,25 @@ async function routeQuote(route, { from, to, amount, slippageBps }) {
     if ((q.fees?.slippage_bps || 0) > slippageBps) throw new Error("Price impact is above slippage_bps. Use a smaller amount or a higher slippage_bps.");
     return { expectedE8: BigInt(q.expected_amount_out), seconds: Number(q.total_swap_seconds) || null };
   }
-  const q = route === "near" ? await nearQuote({ from, to, amount, slippageBps })
-    : route === "relay" ? await relayQuote({ from, to, amount })
+  const q = route === "near" ? await nearQuote({ from, to, amount, slippageBps, appFee })
+    : route === "relay" ? await relayQuote({ from, to, amount, appFee })
     : route === "bob" ? await bobQuote({ from, to, amount, slippageBps })
     : await layerswapQuote({ from, to, amount, slippageBps });
   if (q.belowMinOnly) throw new Error(minMessage(q.recommended_min_amount_in, from));
-  return { expectedE8: BigInt(q.expected_amount_out || 0), seconds: Number(q.total_swap_seconds) || null };
+  return { expectedE8: BigInt(q.expected_amount_out || 0), seconds: Number(q.total_swap_seconds) || null, ...(appFee ? { feeShareBps: q.appFeeShareBps ?? appFee.bps } : {}) };
 }
 
 // Prices from every API route for one swap, best first. Routes that can't quote are listed with the reason.
-export async function quoteAll({ from, to, amount, slippageBps, pause }) {
+export async function quoteAll({ from, to, amount, slippageBps, pause, fee = null }) {
   if (from.id === to.id) throw bad("same_asset", "from and to must be different assets.");
   const routes = await routesFor(from, to);
   const results = await Promise.all(routes.map(async (route) => {
     if (pause?.region?.includes(route)) return { route, error: "Not available in your region." };
     if (isPaused(pause, route)) return { route, error: "Paused by Merit right now." };
+    // With an integrator fee, only routes that can pay it are priced, so every quote returned carries the fee
+    if (fee && !appFeeFor(route, fee)) return { route, error: FEE_ROUTES.includes(route) ? `Give ${route === "near" ? "fee_near_account" : "fee_evm_address"} to use this route with a fee.` : "This route can't carry an integrator fee." };
     try {
-      const r = await withTimeout(routeQuote(route, { from, to, amount, slippageBps }), QUOTE_TIMEOUT_MS);
+      const r = await withTimeout(routeQuote(route, { from, to, amount, slippageBps, fee }), QUOTE_TIMEOUT_MS);
       if (!(r.expectedE8 > 0n)) return { route, error: "No price for this amount." };
       return { route, ...r };
     } catch (e) {
@@ -227,14 +261,16 @@ export function checkSwapInput({ route, from, to, destination, refundAddress }) 
 // q is the quote the caller was shown (signed by the API, so it can't be changed). The route is asked again with the
 // caller's addresses, and the swap opens only if every check in deposit.js passes, including "the fresh price is not
 // worse than the quote minus slippage".
-export async function openSwap({ route, from, to, amount, slippageBps, expectedE8, destination, refundAddress, pause }) {
+export async function openSwap({ route, from, to, amount, slippageBps, expectedE8, destination, refundAddress, pause, fee = null }) {
   const { dest, refund } = checkSwapInput({ route, from, to, destination, refundAddress });
   if (pause?.region?.includes(route)) throw new ApiError(403, "region_unavailable", "This route isn't available in your region.");
   if (isPaused(pause, route)) throw new ApiError(503, "route_paused", "This route is paused right now. Request a new quote.");
   if (!(await routesFor(from, to)).includes(route)) throw new ApiError(409, "route_unavailable", "This route can't carry the pair right now. Request a new quote.");
+  const appFee = appFeeFor(route, fee);
+  if (fee && !appFee) throw new ApiError(400, "fee_not_supported", "This route can't carry the integrator fee in this quote.");
   let ch;
   try {
-    ch = await openDeposit({ src: route, amt: amount, q: { expected_amount_out: String(expectedE8) }, from, to, dest, refundAddr: refund, slippage: slippageBps, pause });
+    ch = await openDeposit({ src: route, amt: amount, q: { expected_amount_out: String(expectedE8) }, from, to, dest, refundAddr: refund, slippage: slippageBps, pause, appFee });
   } catch (e) {
     const msg = String(e?.message || "The route couldn't open the swap.").slice(0, 300);
     const status = /^Security check failed/.test(msg) ? 502 : /price moved|impact/i.test(msg) ? 409 : 502;

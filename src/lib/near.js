@@ -69,7 +69,7 @@ const PLACEHOLDER = {
   XRP: "r3yfLd5fJTQ9GoL39DyWBQfnaKv5NBMK6k",
 };
 
-function request({ fa, ta, amount, dest, refundAddr, slippageBps, dry, confidential }) {
+function request({ fa, ta, amount, dest, refundAddr, slippageBps, dry, confidential, appFee }) {
   return {
     dry,
     swapType: "EXACT_INPUT",
@@ -88,21 +88,24 @@ function request({ fa, ta, amount, dest, refundAddr, slippageBps, dry, confident
     // Confidential Intents: the swap settles in NEAR's private layer, so public explorers can't link the deposit to the payout.
     // Both transactions are still public on their own chains.
     ...(confidential ? { confidentiality: "basic" } : {}),
+    // Integrator fee (API only, never on meritswap.com): 1Click pays it to the integrator's NEAR address.
+    // appFee.bps is the value sent to 1Click, which keeps its own share of it (see engine.js nearFeeBps).
+    ...(appFee ? { appFees: [{ recipient: appFee.recipient, fee: appFee.bps }] } : {}),
   };
 }
 
 // Common quote format (the UI works in 1e8 units like THORChain)
-export async function nearQuote({ from, to, amount, dest, slippageBps, confidential }) {
+export async function nearQuote({ from, to, amount, dest, slippageBps, confidential, appFee }) {
   const list = await tokens();
   const fa = match(list, from), ta = match(list, to);
   if (!fa || !ta) { const e = new Error("Pair not supported on NEAR Intents"); e.unsupported = true; throw e; }
   try {
     const ph = dest || PLACEHOLDER[to.chain];
     let res;
-    try { res = await call("/v0/quote", request({ fa, ta, amount, dest: ph, slippageBps, dry: true, confidential })); }
+    try { res = await call("/v0/quote", request({ fa, ta, amount, dest: ph, slippageBps, dry: true, confidential, appFee })); }
     catch (e) {
       // If the placeholder isn't accepted, fall back to the old method (delivery price inside NEAR)
-      if (!dest && ph && /recipient/i.test(e.message || "")) res = await call("/v0/quote", request({ fa, ta, amount, slippageBps, dry: true, confidential }));
+      if (!dest && ph && /recipient/i.test(e.message || "")) res = await call("/v0/quote", request({ fa, ta, amount, slippageBps, dry: true, confidential, appFee }));
       else throw e;
     }
     const q = res.quote;
@@ -113,6 +116,8 @@ export async function nearQuote({ from, to, amount, dest, slippageBps, confident
       total_swap_seconds: q.timeEstimate,
       amountInUsd: Number(q.amountInUsd) || 0,
       amountOutUsd: Number(q.amountOutUsd) || 0,
+      // The integrator's share of an app fee as 1Click reports it (1Click keeps the rest)
+      ...(appFee ? { appFeeShareBps: Number(res.quoteRequest?.appFees?.[0]?.fee) || Math.floor(appFee.bps / 2) } : {}),
     };
   } catch (e) {
     // "Amount is too low for bridge, try at least 6400" -> minimum
@@ -123,12 +128,21 @@ export async function nearQuote({ from, to, amount, dest, slippageBps, confident
   }
 }
 
+// The fees 1Click echoes back must be exactly the ones asked for: none on meritswap.com, or the one integrator fee
+// requested through the API. 1Click echoes the integrator's share, which is half the fee sent (or the whole fee).
+function feesMatch(list, appFee) {
+  if (!appFee) return list.length === 0;
+  if (list.length !== 1) return false;
+  const f = Number(list[0]?.fee), b = appFee.bps;
+  return list[0]?.recipient === appFee.recipient && Number.isInteger(f) && [Math.floor(b / 2), Math.ceil(b / 2), b].includes(f);
+}
+
 // Real quote: generates a deposit address. If the swap fails (price, time), the funds go back to refundAddr.
-export async function nearOpen({ from, to, amount, dest, refundAddr, slippageBps, confidential }) {
+export async function nearOpen({ from, to, amount, dest, refundAddr, slippageBps, confidential, appFee }) {
   const list = await tokens();
   const fa = match(list, from), ta = match(list, to);
   if (!fa || !ta) throw new Error("Pair not supported on NEAR Intents");
-  const res = await call("/v0/quote", request({ fa, ta, amount, dest, refundAddr, slippageBps, dry: false, confidential }));
+  const res = await call("/v0/quote", request({ fa, ta, amount, dest, refundAddr, slippageBps, dry: false, confidential, appFee }));
   const q = res.quote;
   if (!q.depositAddress) throw new Error("NEAR Intents didn't return a deposit address. Try again.");
   // Was the quote issued for our recipient/refund address?
@@ -146,7 +160,7 @@ export async function nearOpen({ from, to, amount, dest, refundAddr, slippageBps
   if (qr0.swapType !== "EXACT_INPUT" || String(qr0.amount) !== toBase(amount, fa.decimals).toString()
     || Number(qr0.slippageTolerance) !== Number(slippageBps) || qr0.depositType !== "ORIGIN_CHAIN"
     || qr0.recipientType !== "DESTINATION_CHAIN" || qr0.refundType !== (refundAddr ? "ORIGIN_CHAIN" : "INTENTS")
-    || !Array.isArray(qr0.appFees) || qr0.appFees.length > 0)
+    || !Array.isArray(qr0.appFees) || !feesMatch(qr0.appFees, appFee))
     throw new Error("Security check failed: the swap terms don't match what you confirmed. Nothing was sent.");
   // The guaranteed minimum must fit the slippage the user set (fail closed if NEAR doesn't say)
   const minOut = Number(q.minAmountOut), out = Number(q.amountOut);

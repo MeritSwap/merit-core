@@ -47,6 +47,9 @@ export const SPEC = {
           { name: 'to', in: 'query', required: true, schema: assetId, description: 'Asset the user receives.' },
           { name: 'amount', in: 'query', required: true, schema: decimal, description: 'Amount of from, in whole units.' },
           { name: 'slippage_bps', in: 'query', required: false, schema: { type: 'integer', minimum: 10, maximum: 500, default: 100 }, description: 'Maximum slippage in basis points. min_amount_out is amount_out minus this.' },
+          { name: 'fee_bps', in: 'query', required: false, schema: { type: 'integer', minimum: 0, maximum: 100, default: 0 }, description: 'Your own fee in basis points (100 = 1%), taken from the amount sent. The route pays it to your address; Merit takes 0% of it. With a fee, only routes that can pay it (near, relay) are priced.' },
+          { name: 'fee_near_account', in: 'query', required: false, schema: { type: 'string' }, description: 'NEAR account that NEAR Intents pays the fee to. 1Click splits app fees 50/50; your share is in integrator_fee.your_share_bps.' },
+          { name: 'fee_evm_address', in: 'query', required: false, schema: { type: 'string', pattern: '^0x[0-9a-fA-F]{40}$' }, description: 'EVM address that Relay credits the fee to (claimed through Relay, in USDC).' },
         ],
         responses: {
           200: { description: 'Quotes', content: { 'application/json': { schema: { $ref: '#/components/schemas/QuoteResponse' } } } },
@@ -117,13 +120,24 @@ export const SPEC = {
           route, route_name: { type: 'string' }, amount_out: decimal,
           min_amount_out: { ...decimal, description: 'amount_out minus slippage_bps. The swap is refunded rather than paying less.' },
           est_seconds: { type: ['integer', 'null'] },
+          integrator_fee: { $ref: '#/components/schemas/IntegratorFee' },
           quote_id: { type: ['string', 'null'], description: 'Pass to POST /swaps. Null if opening swaps is unavailable.' },
+        },
+      },
+      IntegratorFee: {
+        type: 'object', description: 'Present only when fee_bps was given. amount_out is already net of it.',
+        properties: {
+          bps: { type: 'integer' }, amount: { ...decimal, description: 'The fee in the asset sent.' }, asset: assetId,
+          recipient: { type: 'string' }, paid_by: route,
+          your_share_bps: { type: 'integer', description: 'The part of bps the route pays you (NEAR Intents keeps half; Relay pays all of it).' },
+          merit_share_bps: { type: 'integer', const: 0 },
         },
       },
       QuoteResponse: {
         type: 'object', required: ['from', 'to', 'amount', 'slippage_bps', 'quotes', 'unavailable'],
         properties: {
           from: assetId, to: assetId, amount: decimal, slippage_bps: { type: 'integer' }, merit_fee_bps: { type: 'integer', const: 0 },
+          integrator_fee_bps: { type: 'integer', minimum: 0, maximum: 100 },
           expires_at: { type: 'string', format: 'date-time' },
           quotes: { type: 'array', items: { $ref: '#/components/schemas/Quote' } },
           unavailable: { type: 'array', items: { type: 'object', properties: { route, reason: { type: 'string' } } } },
@@ -143,6 +157,7 @@ export const SPEC = {
             },
           },
           amount_out: decimal, min_amount_out: decimal, destination: { type: 'string' }, refund_address: { type: ['string', 'null'] },
+          integrator_fee: { type: ['object', 'null'], properties: { bps: { type: 'integer' }, recipient: { type: 'string' }, paid_by: route, merit_share_bps: { type: 'integer', const: 0 } } },
           status_url: { type: 'string', format: 'uri' }, track_url: { type: 'string', format: 'uri', description: 'A page the user can open to follow the swap.' },
         },
       },

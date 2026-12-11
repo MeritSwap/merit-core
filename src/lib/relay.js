@@ -102,7 +102,7 @@ const PLACEHOLDER = {
 // Everything outside the known non-EVM chains is EVM (small token networks: Polygon, Optimism…)
 const placeholder = (c) => (EVM.has(c.chainId) ? "0x000000000000000000000000000000000000dEaD" : PLACEHOLDER[c.chainId] || "0x000000000000000000000000000000000000dEaD");
 
-function body({ fa, ta, amount, dest, refundAddr, strict, gas }) {
+function body({ fa, ta, amount, dest, refundAddr, strict, gas, appFee }) {
   return {
     user: refundAddr || placeholder(fa),
     originChainId: fa.chainId, originCurrency: fa.address,
@@ -117,6 +117,8 @@ function body({ fa, ta, amount, dest, refundAddr, strict, gas }) {
     ...(strict ? { strict: true } : {}),
     // Gas on the destination chain: Relay also sends the native coin (e.g. ETH) from a small part of the amount (default ~$2)
     ...(gas ? { topupGas: true } : {}),
+    // Integrator fee (API only, never on meritswap.com): Relay keeps it for the integrator's EVM claim address
+    ...(appFee ? { appFees: [{ recipient: appFee.recipient, fee: String(appFee.bps) }] } : {}),
   };
 }
 
@@ -127,12 +129,12 @@ function friendly(e) {
   return e;
 }
 
-export async function relayQuote({ from, to, amount, dest, gas }) {
+export async function relayQuote({ from, to, amount, dest, gas, appFee }) {
   const m = await meta();
   const fa = resolve(m, from, true), ta = resolve(m, to, false);
   if (!fa || !ta) { const e = new Error("Pair not supported on Relay"); e.unsupported = true; throw e; }
   try {
-    const q = await call("quote/v2", body({ fa, ta, amount, dest, gas }));
+    const q = await call("quote/v2", body({ fa, ta, amount, dest, gas, appFee }));
     const d = q.details || {};
     if (gas && !d.currencyGasTopup) { const e = new Error("Relay can't add gas on this pair"); e.unsupported = true; throw e; }
     return {
@@ -156,12 +158,12 @@ function gasOf(d) {
 }
 
 // Real swap: single-use (strict) deposit address. If the swap fails, the funds go back to refundAddr.
-export async function relayOpen({ from, to, amount, dest, refundAddr, gas }) {
+export async function relayOpen({ from, to, amount, dest, refundAddr, gas, appFee }) {
   const m = await meta();
   const fa = resolve(m, from, true), ta = resolve(m, to, false);
   if (!fa || !ta) throw new Error("Pair not supported on Relay");
   let q;
-  try { q = await call("quote/v2", body({ fa, ta, amount, dest, refundAddr, strict: true, gas })); } catch (e) { throw friendly(e); }
+  try { q = await call("quote/v2", body({ fa, ta, amount, dest, refundAddr, strict: true, gas, appFee })); } catch (e) { throw friendly(e); }
   const dep = q.steps?.find((s) => s.depositAddress)?.depositAddress;
   const address = typeof dep === "string" ? dep : dep?.address;
   if (!address) throw new Error("Relay didn't return a deposit address. Try again.");
@@ -177,6 +179,16 @@ export async function relayOpen({ from, to, amount, dest, refundAddr, gas }) {
   if (!(Number(d.currencyIn?.amountFormatted) > 0)) throw new Error("Security check failed: Relay didn't confirm the amount to send. Nothing was sent.");
   // If gas was requested it must really be in the quote (otherwise the user ends up without gas)
   if (gas && !q.details?.currencyGasTopup) throw new Error("Relay couldn't add gas to this swap. Nothing was sent. Turn off \"Arrive with gas\" and try again.");
+  // App fee: none unless an integrator asked for one through the API, and then exactly that share of the input
+  const app = q.fees?.app, appAmt = BigInt(/^\d+$/.test(String(app?.amount ?? "0")) ? String(app?.amount ?? "0") : "-1");
+  if (appAmt < 0n) throw new Error("Security check failed: Relay returned an unreadable app fee. Nothing was sent.");
+  if (!appFee && appAmt > 0n) throw new Error("Security check failed: the swap carries a fee you didn't confirm. Nothing was sent.");
+  if (appFee) {
+    const want = (toBase(amount, fa.decimals) * BigInt(appFee.bps)) / 10_000n;
+    const slack = want / 1000n + 1n;
+    if (!same(cur(app), fa) || appAmt < want - slack || appAmt > want + slack)
+      throw new Error("Security check failed: the integrator fee doesn't match what was quoted. Nothing was sent.");
+  }
   const toDataURL = qrDataUrl;
   const qr = await toDataURL(address, { margin: 1, width: 240 });
   const now = Date.now();

@@ -1,7 +1,7 @@
 // POST /api/v1/swaps  { quote_id, destination, refund_address? }
 // Opens the swap priced by quote_id and returns the deposit address to send to. The route is asked again with the
 // caller's addresses, and every safety check the site runs must pass before an address is returned.
-import { findAsset, openSwap, checkSwapInput, depositOf, fromE8, minE8, toE8, ROUTE_NAMES, ApiError } from '../../../../src/lib/engine.js'
+import { findAsset, openSwap, checkSwapInput, depositOf, fromE8, minE8, toE8, parseFee, ROUTE_NAMES, ApiError } from '../../../../src/lib/engine.js'
 import { encodeTrack } from '../../../../src/lib/track.js'
 import { onRequestPost as recordTrack } from '../../t/index.js'
 import { openLimited, OPEN_MAX } from '../../[[path]].js'
@@ -35,9 +35,11 @@ export async function onRequestPost({ request, env, waitUntil }) {
     if (pause.paused) return fail(503, 'paused', pause.message || 'Swaps are paused right now. Please try again later.')
     // Deposit addresses are limited per connection, shared with the site (the same counter)
     if (await openLimited(request, new URL(request.url))) return fail(429, 'too_many_open_swaps', `Too many open swaps from this connection (${OPEN_MAX} per hour). Complete one or wait, then try again.`)
+    // The integrator fee comes only from the signed quote, so it can't be changed or added when opening
+    const fee = q.fb ? parseFee({ bps: q.fb, near: q.r === 'near' ? q.fr : null, evm: q.r === 'relay' ? q.fr : null }) : null
     const ch = await openSwap({
       route: q.r, from, to, amount: q.a, slippageBps: q.s, expectedE8: BigInt(q.o),
-      destination: body.destination, refundAddress: body.refund_address, pause,
+      destination: body.destination, refundAddress: body.refund_address, pause, fee,
     })
     const id = await record(env, request, ch, waitUntil)
     const expectedE8 = ch.expectedOut > 0 ? toE8(Number(ch.expectedOut).toFixed(8)) : BigInt(q.o)
@@ -52,6 +54,7 @@ export async function onRequestPost({ request, env, waitUntil }) {
       min_amount_out: fromE8(minE8(BigInt(q.o), q.s)),
       destination: ch.dest,
       refund_address: ch.refundAddr || null,
+      integrator_fee: fee ? { bps: fee.bps, recipient: q.fr, paid_by: q.r, merit_share_bps: 0 } : null,
       status_url: `${SITE}/api/v1/swaps/${id}`,
       track_url: `${SITE}/tx/${id}`,
     }, 201)
