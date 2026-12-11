@@ -153,7 +153,7 @@ function privContent(p, A, B, related) {
     lead: `Swap ${A.sym} to ${B.sym} without an account or KYC. Merit's Private mode, powered by Houdini, sends your swap through two separate exchanges, so the coins you receive aren't linked on-chain to the ones you sent.`,
     sections: [
       { h: `How to swap ${A.sym} to ${B.sym}`, list: [
-        `Open the Private tab (this page already does), pick ${A.sym} and ${B.sym}, and enter the amount. Press Get private quote to see the best private rate.`,
+        `Open the Private tab (this page already does), pick ${A.sym} and ${B.sym}, and enter the amount. The best private rate appears as you type.`,
         `Paste ${ad(B)} where you want to receive ${B.sym}. Add a ${A.sym} refund address too, in case the swap can't complete.`,
         `Send the exact ${A.sym} amount to the one-time deposit address from any wallet. Your ${B.sym} arrives at your address once both exchange hops are done.`,
       ] },
