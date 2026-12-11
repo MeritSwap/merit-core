@@ -100,7 +100,10 @@ const PLACEHOLDER = {
   8253038: "bc1qg3g8m2uwewjv5t0x2ggtv9p05glzf3kueeggef",   // Bitcoin
 };
 // Everything outside the known non-EVM chains is EVM (small token networks: Polygon, Optimism…)
-const placeholder = (c) => (EVM.has(c.chainId) ? "0x000000000000000000000000000000000000dEaD" : PLACEHOLDER[c.chainId] || "0x000000000000000000000000000000000000dEaD");
+// EVM placeholder: the same one near.js uses. Relay rejects the 0x…dEaD burn address as a refund address
+// for deposit-address quotes (seen live 2026-12-11).
+const EVM_PH = "0xCfaD270c9a0B9a4757E9D8C7C2c0d51bfE8F270D";
+const placeholder = (c) => (EVM.has(c.chainId) ? EVM_PH : PLACEHOLDER[c.chainId] || EVM_PH);
 
 function body({ fa, ta, amount, dest, refundAddr, strict, gas, appFee, slippageBps }) {
   return {
