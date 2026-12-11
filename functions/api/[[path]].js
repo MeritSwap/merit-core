@@ -155,6 +155,32 @@ export async function openLimited(request, url) {
 
 const json = (status, message) => new Response(JSON.stringify({ message }), { status, headers: { 'content-type': 'application/json' } })
 
+// Requests from outside (the browser, or anyone calling this proxy directly) may never add a fee or change the
+// referral tag: our keys must not let someone else run a paid swap service through Merit. Only the public API's
+// in-process calls (marked internal) can carry an integrator fee, after its own checks. Returns a reason or ''.
+const hasFee = (list) => Array.isArray(list) ? list.length > 0 : list != null
+export function outsideFeeProblem(service, path, method, body, search) {
+  if (service === 'bob' && path === 'v4/get-quote' && new URLSearchParams(search).has('affiliates')) return 'fees'
+  if (method !== 'POST' || !body) return ''
+  if (!['1click', 'relay', 'bob'].includes(service)) return ''
+  let j
+  try { j = JSON.parse(new TextDecoder().decode(body)) } catch { return 'body' }
+  if (!j || typeof j !== 'object') return 'body'
+  if (service === '1click') {
+    if (path === 'v0/quote') return j.referral !== 'merit' ? 'referral' : hasFee(j.appFees) ? 'fees' : ''
+    if (path === 'v0/orders') { const a = j.data?.attributes || {}; return hasFee(a.appFees) || (a.referral != null && a.referral !== 'merit') ? 'fees' : '' }
+    return ''
+  }
+  if (service === 'relay') return hasFee(j.appFees) ? 'fees' : j.referrer != null && j.referrer !== 'meritswap.com' ? 'referral' : ''
+  if (service === 'bob' && path === 'v4/create-order') {
+    const list = j.onramp?.affiliates
+    if (list == null) return ''
+    if (!Array.isArray(list)) return 'fees'
+    try { return list.some((a) => BigInt(a?.fee?.amount ?? 0) > 0n) ? 'fees' : '' } catch { return 'fees' }
+  }
+  return ''
+}
+
 // Simple request limit (per IP, per minute). Each Cloudflare server keeps its own counter; the goal is to make
 // abuse (burning through our keys' quota) harder, never to get in the way of a normal user.
 const LIMITS = { '1click': 120, relay: 120, dex: 120, gt: 60, houdini: 30, bob: 120, layerswap: 120, aurora: 60, default: 600 }
@@ -239,6 +265,7 @@ export async function onRequest({ request, env, params, waitUntil }) {
   }
 
   const body = request.method === 'POST' ? await request.arrayBuffer() : undefined
+  if (!internal && outsideFeeProblem(service, path, request.method, body, url0.search)) return json(403, 'This request is not allowed through meritswap.com.')
   // Cancelling a limit order needs the token its creator received (see cancelToken)
   if (service === '1click' && /\/cancel$/.test(path)) {
     const id = path.split('/')[2] || ''

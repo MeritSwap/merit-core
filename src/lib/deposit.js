@@ -42,7 +42,7 @@ export async function openDeposit({ src, amt, q, from, to, dest, refundAddr, sli
   const exact = (ch) => sameAmount(sane(ch), amt);
   const base = { from, to, dest, refundAddr };
 
-  if (src === "relay") return { ...notWorse(exact(await relayOpen({ from, to, amount: amt, dest, refundAddr, gas, appFee })), q, slippage), ...base, quote: q };
+  if (src === "relay") return { ...notWorse(exact(await relayOpen({ from, to, amount: amt, dest, refundAddr, gas, appFee, slippageBps: slippage })), q, slippage), ...base, quote: q };
   if (src === "bob") return { ...notWorse(exact(await bobOpen({ from, to, amount: amt, dest, refundAddr, slippageBps: slippage, appFee })), q, slippage), ...base, quote: q };
   // NEAR Intents: a confidential quote (q.conf) opens a confidential deposit, so the swap runs where it was priced.
   // If NEAR won't open it confidentially for this recipient, a normal deposit is opened instead; the payout check below

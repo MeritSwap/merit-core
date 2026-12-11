@@ -63,12 +63,14 @@ describe('Relay deposit address', () => {
     details: {
       recipient: EVM,
       currencyIn: { currency: { chainId: BTCID, address: BTCCUR }, amountFormatted: '0.01' },
-      currencyOut: { currency: { chainId: 1, address: NATIVE }, amountFormatted: '0.3' },
+      currencyOut: { currency: { chainId: 1, address: NATIVE }, amountFormatted: '0.3', minimumAmount: '297000000000000000' },
       ...over,
     },
   });
+  let sent = null;
   const stub = (q) => vi.stubGlobal('fetch', async (url, opt = {}) => {
     const u = String(url), body = opt.body ? JSON.parse(opt.body) : null;
+    if (u.includes('quote/v2')) sent = body;
     let j;
     if (u.endsWith('/chains')) j = { chains: [{ id: 1, currency: { address: NATIVE } }, { id: BTCID, currency: { address: BTCCUR } }] };
     else if (u.includes('currencies/v2')) j = body.chainIds[0] === 1 ? [{ address: NATIVE, symbol: 'ETH', decimals: 18 }] : [{ address: BTCCUR, symbol: 'BTC', decimals: 8 }];
@@ -76,8 +78,18 @@ describe('Relay deposit address', () => {
     else if (u.includes('requests/v3')) j = q;
     return { ok: true, status: 200, json: async () => j };
   });
-  const open = () => relayOpen({ from: { chain: 'BTC', symbol: 'BTC' }, to: { chain: 'ETH', symbol: 'ETH' }, amount: '0.01', dest: EVM, refundAddr: BC1 });
+  const open = (slippageBps = 100) => relayOpen({ from: { chain: 'BTC', symbol: 'BTC' }, to: { chain: 'ETH', symbol: 'ETH' }, amount: '0.01', dest: EVM, refundAddr: BC1, slippageBps });
   test('right answer passes', async () => { stub(quote()); await expect(open()).resolves.toMatchObject({ address: 'bc1qdeposit', amount: '0.01' }); });
+  test('the user\'s max slippage is sent to Relay', async () => { stub(quote()); await open(100); expect(sent.slippageTolerance).toBe('100'); });
+  test('no max slippage fails closed', async () => { stub(quote()); await expect(open(null)).rejects.toThrow(/slippage/); });
+  test('a minimum below the max slippage is blocked', async () => {
+    stub(quote({ currencyOut: { currency: { chainId: 1, address: NATIVE }, amountFormatted: '0.3', minimumAmount: '294000000000000000' } }));
+    await expect(open(100)).rejects.toThrow(/minimum payout/);
+  });
+  test('a missing minimum fails closed', async () => {
+    stub(quote({ currencyOut: { currency: { chainId: 1, address: NATIVE }, amountFormatted: '0.3' } }));
+    await expect(open(100)).rejects.toThrow(/minimum payout/);
+  });
   test('missing amount fails closed (no fallback to our own number)', async () => {
     stub(quote({ currencyIn: { currency: { chainId: BTCID, address: BTCCUR } } }));
     await expect(open()).rejects.toThrow(/amount/);

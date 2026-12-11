@@ -134,6 +134,16 @@ export async function cfOpenChannel({ quote, destAddress, refundAddress, slippag
 }
 
 const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
+// A deposit channel's status, read from Chainflip (used to check tracking links opened from elsewhere).
+// false if Chainflip doesn't know this channel id, null if it can't be reached.
+export async function cfChannelStatus(id) {
+  if (!/^\d+-[A-Za-z]+-\d+$/.test(String(id))) return false;
+  const s = await sdk().catch(() => null);
+  if (!s) return null;
+  try { return (await s.getStatusV2({ id: String(id) })) || null; }
+  catch (e) { return /not found|404/i.test(e?.message || "") ? false : null; }
+}
+
 export async function cfCheckChannel(s, r, { quote, destAddress, refundAddress, slippageBps }, tries = 8, wait = 2500) {
   let st = null;
   for (let i = 0; i < tries && !st?.depositChannel; i++) {

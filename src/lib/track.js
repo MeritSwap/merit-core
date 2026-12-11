@@ -14,6 +14,8 @@ export function encodeTrack(ch) {
     l: ch.kind === "limit" && ch.limit ? { p: ch.limit.price, x: ch.limit.orderExpiresAt } : undefined,
     // Swap sent from a wallet: there is no deposit address, so the "a" field holds the transaction id
     w: ch.wallet ? 1 : undefined, h: ch.wallet ? ch.hash || undefined : undefined,
+    // THORChain wallet-free reference: lets a link opened elsewhere be checked against THORChain (linkcheck.js)
+    g: ch.reference || undefined,
   };
   const bytes = new TextEncoder().encode(JSON.stringify(o));
   let bin = ""; bytes.forEach((b) => { bin += String.fromCharCode(b); });
@@ -30,6 +32,7 @@ export function decodeTrack(str) {
       source: o.s, id: o.i, address: o.a, memo: o.m || "", amount: o.n, from: o.f, to: o.t, dest: o.d,
       refundAddr: o.r || "", inUsd: Number(o.u) || 0, expectedOut: Number(o.o) || 0, createdAt: Number(o.c) || Date.now(), expiresAt: Number(o.e) || 0,
       fromLink: true,
+      ...(o.g ? { reference: String(o.g) } : {}),
       ...(o.w ? { wallet: true, hash: o.h || "" } : {}),
       ...(o.k === "limit" ? { kind: "limit", limit: { price: Number(o.l?.p) || 0, orderExpiresAt: Number(o.l?.x) || 0 } } : {}),
     };

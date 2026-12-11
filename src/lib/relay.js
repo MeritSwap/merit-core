@@ -102,7 +102,7 @@ const PLACEHOLDER = {
 // Everything outside the known non-EVM chains is EVM (small token networks: Polygon, Optimism…)
 const placeholder = (c) => (EVM.has(c.chainId) ? "0x000000000000000000000000000000000000dEaD" : PLACEHOLDER[c.chainId] || "0x000000000000000000000000000000000000dEaD");
 
-function body({ fa, ta, amount, dest, refundAddr, strict, gas, appFee }) {
+function body({ fa, ta, amount, dest, refundAddr, strict, gas, appFee, slippageBps }) {
   return {
     user: refundAddr || placeholder(fa),
     originChainId: fa.chainId, originCurrency: fa.address,
@@ -115,6 +115,9 @@ function body({ fa, ta, amount, dest, refundAddr, strict, gas, appFee }) {
     referrer: "meritswap.com",
     refundTo: refundAddr || placeholder(fa),
     ...(strict ? { strict: true } : {}),
+    // The user's max slippage. Without it Relay picks its own (2% was seen live), so the swap could pay less than
+    // the minimum Merit showed.
+    ...(slippageBps != null ? { slippageTolerance: String(Math.round(slippageBps)) } : {}),
     // Gas on the destination chain: Relay also sends the native coin (e.g. ETH) from a small part of the amount (default ~$2)
     ...(gas ? { topupGas: true } : {}),
     // Integrator fee (API only, never on meritswap.com): Relay keeps it for the integrator's EVM claim address
@@ -158,12 +161,13 @@ function gasOf(d) {
 }
 
 // Real swap: single-use (strict) deposit address. If the swap fails, the funds go back to refundAddr.
-export async function relayOpen({ from, to, amount, dest, refundAddr, gas, appFee }) {
+export async function relayOpen({ from, to, amount, dest, refundAddr, gas, appFee, slippageBps }) {
   const m = await meta();
   const fa = resolve(m, from, true), ta = resolve(m, to, false);
   if (!fa || !ta) throw new Error("Pair not supported on Relay");
   let q;
-  try { q = await call("quote/v2", body({ fa, ta, amount, dest, refundAddr, strict: true, gas, appFee })); } catch (e) { throw friendly(e); }
+  if (!(typeof slippageBps === "number" && slippageBps >= 0 && slippageBps <= 10000)) throw new Error("Security check failed: no max slippage was set. Nothing was sent.");
+  try { q = await call("quote/v2", body({ fa, ta, amount, dest, refundAddr, strict: true, gas, appFee, slippageBps })); } catch (e) { throw friendly(e); }
   const dep = q.steps?.find((s) => s.depositAddress)?.depositAddress;
   const address = typeof dep === "string" ? dep : dep?.address;
   if (!address) throw new Error("Relay didn't return a deposit address. Try again.");
@@ -177,6 +181,11 @@ export async function relayOpen({ from, to, amount, dest, refundAddr, gas, appFe
   if (!same(cur(d.currencyIn), fa) || !same(cur(d.currencyOut), ta)) throw new Error("Security check failed: the quote is for a different coin or network. Nothing was sent.");
   // The amount to send comes from Relay's answer only; sameAmount() then compares it with what the user confirmed
   if (!(Number(d.currencyIn?.amountFormatted) > 0)) throw new Error("Security check failed: Relay didn't confirm the amount to send. Nothing was sent.");
+  // The swap's guaranteed minimum must fit the user's max slippage (fail closed if Relay doesn't say)
+  const outAmt = Number(d.currencyOut?.amountFormatted), minRaw = String(d.currencyOut?.minimumAmount ?? "");
+  const minOut = /^\d+$/.test(minRaw) ? Number(minRaw) / 10 ** ta.decimals : NaN;
+  if (!(outAmt > 0) || !(minOut > 0) || minOut < outAmt * (1 - slippageBps / 10000) * 0.999)
+    throw new Error("Security check failed: the swap's minimum payout is lower than you set. Nothing was sent.");
   // If gas was requested it must really be in the quote (otherwise the user ends up without gas)
   if (gas && !q.details?.currencyGasTopup) throw new Error("Relay couldn't add gas to this swap. Nothing was sent. Turn off \"Arrive with gas\" and try again.");
   // App fee: none unless an integrator asked for one through the API, and then exactly that share of the input
