@@ -42,8 +42,15 @@ export async function openDeposit({ src, amt, q, from, to, dest, refundAddr, sli
 
   if (src === "relay") return { ...notWorse(exact(await relayOpen({ from, to, amount: amt, dest, refundAddr, gas })), q, slippage), ...base, quote: q };
   if (src === "bob") return { ...notWorse(exact(await bobOpen({ from, to, amount: amt, dest, refundAddr, slippageBps: slippage })), q, slippage), ...base, quote: q };
-  // NEAR Intents: a confidential quote (q.conf) opens a confidential deposit, so the swap runs where it was priced
-  if (src === "near") return { ...notWorse(exact(await nearOpen({ from, to, amount: amt, dest, refundAddr, slippageBps: slippage, confidential: !!q?.conf })), q, slippage), ...base, quote: q, ...(q?.conf ? { conf: true } : {}) };
+  // NEAR Intents: a confidential quote (q.conf) opens a confidential deposit, so the swap runs where it was priced.
+  // If NEAR won't open it confidentially for this recipient, a normal deposit is opened instead; the payout check below
+  // still compares it with the amount the user confirmed, so it can't pay less than that allows.
+  if (src === "near") {
+    const open = (confidential) => nearOpen({ from, to, amount: amt, dest, refundAddr, slippageBps: slippage, confidential });
+    let conf = !!q?.conf, ch;
+    try { ch = await open(conf); } catch (e) { if (!conf) throw e; conf = false; ch = await open(false); }
+    return { ...notWorse(exact(ch), q, slippage), ...base, quote: q, ...(conf ? { conf: true } : {}) };
+  }
   if (src === "layerswap") {
     const ch = minOutNotWorse(exact(await layerswapOpen({ from, to, amount: amt, dest, refundAddr, slippageBps: slippage })), q, slippage);
     return { ...ch, ...base, quote: q };

@@ -27,7 +27,7 @@ export async function onRequestGet({ request, env, params, next, waitUntil }) {
   // A valid pair without a prebuilt page (e.g. /swap/atom-to-doge): the swap screen opens.
   // Invalid pairs return the 404 as is (the home page used to come back with 200: Google calls that a "soft 404").
   if (res.status === 404 && p) {
-    res = await env.ASSETS.fetch(new Request(new URL('/swap', request.url), request))
+    res = await env.ASSETS.fetch(new Request(new URL('/', request.url), request))
     return new Response(res.body, { status: 200, headers: res.headers })
   }
   // Monero pairs are Private mode only: the server's THORChain/Maya/NEAR price summary doesn't apply to them

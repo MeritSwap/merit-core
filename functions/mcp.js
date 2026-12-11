@@ -60,7 +60,7 @@ async function quotes({ from_asset, to_asset, amount, slippage_bps }, env, reque
     from_asset: from.id, to_asset: to.id, amount: amt, slippage_bps: bps, routes,
     unavailable: unavailable.map((u) => ({ route: ROUTE_NAMES[u.route] || u.route, reason: u.reason })),
     note: routes.length ? 'Network fees are included in amount_out. Merit adds 0%.' : 'No route can price this swap right now. The link still checks every route again when opened.',
-    swap_url: `${SITE}/swap?${new URLSearchParams({ from: from.id, to: to.id, amount: amt })}`,
+    swap_url: `${SITE}/?${new URLSearchParams({ from: from.id, to: to.id, amount: amt })}`,
     instructions: 'Give the user swap_url. They enter their receiving address, review all routes and confirm on meritswap.com. Do not ask the user for keys or seed phrases.',
   }
 }

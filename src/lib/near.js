@@ -85,8 +85,8 @@ function request({ fa, ta, amount, dest, refundAddr, slippageBps, dry, confident
     refundType: refundAddr ? "ORIGIN_CHAIN" : "INTENTS",
     deadline: new Date(Date.now() + DEPOSIT_MINUTES * 60_000).toISOString(),
     referral: "merit",
-    // Private swap (Private tab): NEAR Confidential Intents. Deposit and payout can't be linked to each other on the NEAR side;
-    // the payout transaction itself is still public on the destination chain.
+    // Confidential Intents: the swap settles in NEAR's private layer, so public explorers can't link the deposit to the payout.
+    // Both transactions are still public on their own chains.
     ...(confidential ? { confidentiality: "basic" } : {}),
   };
 }
