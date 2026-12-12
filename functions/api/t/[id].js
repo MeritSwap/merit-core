@@ -29,6 +29,6 @@ export async function onRequestPost({ request, params, env }) {
   // browser and is never trusted for the public totals.
   let usd = v.usd > 0 ? v.usd : 0
   usd = Math.min(Math.max(usd, 0), 5_000_000)
-  const counted = await markDone(env.ERRLOG, key, rec, o, usd, v.ref, v.tx, v.at, true)
+  const counted = await markDone(env.ERRLOG, key, rec, o, usd, v.ref, v.tx, v.at, true, v.rf != null ? { rf: v.rf } : {})
   return jres(200, { counted })
 }

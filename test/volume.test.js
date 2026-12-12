@@ -9,10 +9,12 @@ function kv(records = [], { complete = true } = {}) {
     store,
     list: async () => ({ keys: records, list_complete: complete, cursor: 'c' }),
     get: async (k, type) => { const v = store.get(k); return v == null ? null : type === 'json' ? JSON.parse(v) : v },
-    put: async (k, v) => { store.set(k, v) },
+    put: async (k, v, opt) => { store.set(k, v); if (opt?.metadata) store.set('meta:' + k, opt.metadata) },
   }
 }
-const rec = (done, usd, fc, s = 'near', extra = {}) => ({ name: 't:' + Math.random(), metadata: { done, usd, fc, s, ...extra } })
+// NEAR records carry rf: 1 (merit referral confirmed) unless a test says otherwise
+const rec = (done, usd, fc, s = 'near', extra = {}) => ({ name: 't:' + Math.random(), metadata: { done, usd, fc, s, ...(s === 'near' ? { rf: 1 } : {}), ...extra } })
+const track = (o) => btoa(JSON.stringify({ v: 1, s: 'near', a: '0xdeposit', d: '0xdest', f: { id: 'eth' }, t: { id: 'btc' }, ...o })).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
 async function call(env, query) {
   const tasks = []
   const res = await onRequestGet({ request: new Request(`https://meritswap.com/api/volume?${query}`), env, waitUntil: (p) => tasks.push(p) })
@@ -25,7 +27,7 @@ beforeEach(() => {
   vi.useFakeTimers(); vi.setSystemTime(new Date('2026-12-12T12:00:00Z'))
   globalThis.caches = { default: { match: async () => undefined, put: async () => {} } }
 })
-afterEach(() => vi.useRealTimers())
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals() })
 
 describe('/api/volume', () => {
   it('totals completed swaps of the day by sending chain, skipping duplicates and other days', async () => {
@@ -77,6 +79,38 @@ describe('/api/volume', () => {
     expect((await call(env, 'date=2026-12-07')).status).toBe(503)
     expect(env.ERRLOG.store.has('vol:d:2026-12-07')).toBe(false)
     expect((await call({}, 'date=2026-12-07')).status).toBe(503)
+  })
+
+  it('keeps NEAR swaps without the merit referral out of source=near', async () => {
+    const env = { ERRLOG: kv([rec(T, 100, 'ETH'), rec(T, 40, 'ETH', 'near', { rf: 0 })]) }
+    const all = (await call(env, 'date=2026-12-07')).body
+    expect(all.volumeUsd).toBe(140)
+    expect(all.sources.nearuntagged).toMatchObject({ volumeUsd: 40, swaps: 1 })
+    expect((await call(env, 'date=2026-12-07&source=near')).body).toMatchObject({ volumeUsd: 100, swaps: 1, chains: { ethereum: 100 } })
+  })
+
+  it('checks older NEAR records with 1Click once and keeps the result', async () => {
+    const tagged = rec(T, 100, 'ETH', 'near', { rf: undefined }), bare = rec(T, 30, 'BTC', 'near', { rf: undefined })
+    const env = { ERRLOG: kv([tagged, bare]) }
+    env.ERRLOG.store.set(tagged.name, JSON.stringify({ track: track({ a: '0xaaa' }), done: T }))
+    env.ERRLOG.store.set(bare.name, JSON.stringify({ track: track({ a: '0xbbb' }), done: T }))
+    const fetch = vi.fn(async (url) => new Response(JSON.stringify({ quoteResponse: { quoteRequest: url.includes('0xaaa') ? { referral: 'merit' } : {} } })))
+    vi.stubGlobal('fetch', fetch)
+    const { body } = await call(env, 'date=2026-12-07&source=near')
+    expect(body).toMatchObject({ volumeUsd: 100, swaps: 1, chains: { ethereum: 100 } })
+    expect(fetch).toHaveBeenCalledTimes(2)
+    expect(env.ERRLOG.store.get('meta:' + tagged.name).rf).toBe(1)
+    expect(env.ERRLOG.store.get('meta:' + bare.name).rf).toBe(0)
+    expect(JSON.parse(env.ERRLOG.store.get(bare.name)).rf).toBe(0)
+  })
+
+  it('fails instead of guessing when an older NEAR record cannot be checked', async () => {
+    const old = rec(T, 100, 'ETH', 'near', { rf: undefined })
+    const env = { ERRLOG: kv([old]) }
+    env.ERRLOG.store.set(old.name, JSON.stringify({ track: track({}), done: T }))
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('busy', { status: 503 })))
+    expect((await call(env, 'date=2026-12-07&source=near')).status).toBe(503)
+    expect(env.ERRLOG.store.has('vol:d:2026-12-07')).toBe(false)
   })
 
   it('rejects bad dates, future dates and malformed sources', async () => {

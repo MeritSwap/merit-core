@@ -90,6 +90,23 @@ const ts = (v) => (typeof v === 'number' ? v : Date.parse(v || '')) || 0
 // Input (deposit) and output (payout) transaction ids: shown on the tracking page. Values in the wrong format are ignored.
 const okTx = (v) => (typeof v === 'string' && /^(0x)?[0-9A-Za-z]{20,100}$/.test(v) ? v : undefined)
 const txs = (i, o) => { const a = okTx(i), b = okTx(o); return a || b ? { ...(a ? { in: a } : {}), ...(b ? { out: b } : {}) } : undefined }
+const nearStatusUrl = (o) => {
+  const q = new URLSearchParams({ depositAddress: o.a })
+  if (o.m) q.set('depositMemo', o.m)
+  return `https://1click.chaindefuser.com/v0/status?${q}`
+}
+// For swap records made before the referral flag was stored: 1 if the NEAR Intents quote behind this deposit carries
+// Merit's referral, 0 if it carries none (or 1Click no longer knows the deposit), null if 1Click could not be reached.
+export async function nearTagged(o, env) {
+  if (!o?.a) return 0
+  try {
+    const r = await fetch(nearStatusUrl(o), { headers: { accept: 'application/json', ...oneClickAuth(env.NEAR_INTENTS_JWT) } })
+    if (r.status === 404) return 0
+    if (!r.ok) return null
+    const j = await r.json()
+    return j?.quoteResponse?.quoteRequest?.referral === 'merit' ? 1 : 0
+  } catch { return null }
+}
 export async function verifyDone(o, env, created = 0) {
   const s = o.s || 'thorchain', floor = created ? created - 15 * 60_000 : 0, since = Math.max(Number(o.c) || 0, floor)
   const fresh = (t) => !floor || !t || t >= floor
@@ -99,15 +116,14 @@ export async function verifyDone(o, env, created = 0) {
       const a = j?.data?.attributes
       return a?.fillStatus === 'FILLED' ? { ok: true, usd: 0, ref: `nearlimit:${o.i}` } : null
     }
-    const q = new URLSearchParams({ depositAddress: o.a })
-    if (o.m) q.set('depositMemo', o.m)
-    const j = await getJson([`https://1click.chaindefuser.com/v0/status?${q}`], oneClickAuth(env.NEAR_INTENTS_JWT))
+    const j = await getJson([nearStatusUrl(o)], oneClickAuth(env.NEAR_INTENTS_JWT))
     // Not counted if the quote wasn't opened by Merit (different referral) or finished before the record
     const ref = j?.quoteResponse?.quoteRequest?.referral
     if (ref != null && ref !== 'merit') return null
     if (!fresh(ts(j?.updatedAt))) return null
     const sd = j?.swapDetails || {}
-    return j?.status === 'SUCCESS' ? { ok: true, usd: Number(sd.amountInUsd) || 0, ref: `near:${o.a}:${o.m || ''}`, tx: txs(sd.originChainTxHashes?.[0]?.hash, sd.destinationChainTxHashes?.[0]?.hash), at: ts(j.updatedAt) } : null
+    // rf: the quote carries Merit's referral, so the swap can be checked in the NEAR Intents explorer (/api/volume?source=near)
+    return j?.status === 'SUCCESS' ? { ok: true, usd: Number(sd.amountInUsd) || 0, ref: `near:${o.a}:${o.m || ''}`, tx: txs(sd.originChainTxHashes?.[0]?.hash, sd.destinationChainTxHashes?.[0]?.hash), at: ts(j.updatedAt), rf: ref === 'merit' ? 1 : 0 } : null
   }
   // Any token (Relay swap with a wallet): no deposit address, queried by the Relay request id
   // In Relay's transaction record the hash field is "txHash" (legacy format "hash")
@@ -203,13 +219,14 @@ export function deliveredAt(created, at, live, now = Date.now()) {
   if (live && created && now - created <= LATE_MS) return { t: now, real: false }
   return null
 }
-export async function markDone(kv, key, rec, o, usd, ref, tx, at = 0, live = false) {
+// extra: small flags kept on the record and in its metadata (rf: NEAR Intents referral confirmed)
+export async function markDone(kv, key, rec, o, usd, ref, tx, at = 0, live = false, extra = {}) {
   const done = Date.now()
   const del = deliveredAt(rec.created, at, live, done)
   const rk = ref ? `c:${String(ref).slice(0, 200)}` : null
   const owner = rk ? await kv.get(rk) : null
   const dup = !!(owner && owner !== key)
-  await kv.put(key, JSON.stringify({ ...rec, done, usd, ...(del ? { at: del.t } : {}), ...(tx ? { tx } : {}), ...(dup ? { dup: owner.slice(2) } : {}) }), { expirationTtl: TTL, metadata: swapMeta(o, { created: rec.created, done, usd, ...(del ? { at: del.t } : {}), ...(dup ? { dup: 1 } : {}) }) })
+  await kv.put(key, JSON.stringify({ ...rec, done, usd, ...extra, ...(del ? { at: del.t } : {}), ...(tx ? { tx } : {}), ...(dup ? { dup: owner.slice(2) } : {}) }), { expirationTtl: TTL, metadata: swapMeta(o, { created: rec.created, done, usd, ...extra, ...(del ? { at: del.t } : {}), ...(dup ? { dup: 1 } : {}) }) })
   if (dup) return false
   if (owner === key) return true // this record was already counted
   if (rk && !owner) await kv.put(rk, key, { expirationTtl: 400 * 86400 })
@@ -274,7 +291,7 @@ export async function sweepPending(env, { force = false, max = 25, keys = null }
       const v = await verifyDone(o, env, rec.created)
       if (!v?.ok) return
       const usd = Math.min(Math.max(v.usd > 0 ? v.usd : 0, 0), 5_000_000) // route-reported value only
-      const counted = await markDone(env.ERRLOG, k.name, rec, o, usd, v.ref, v.tx, v.at, false)
+      const counted = await markDone(env.ERRLOG, k.name, rec, o, usd, v.ref, v.tx, v.at, false, v.rf != null ? { rf: v.rf } : {})
       const del = deliveredAt(rec.created, v.at, false)
       out.push({ id: k.name.slice(2), done: Date.now(), usd, ...(del ? { at: del.t } : {}), ...(counted ? {} : { dup: 1 }) })
     } catch { /* checked again on a later run */ }
