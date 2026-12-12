@@ -26,7 +26,7 @@ beforeEach(() => {
   vi.useFakeTimers(); vi.setSystemTime(new Date('2026-12-12T12:00:00Z'))
   globalThis.caches = { default: { match: async () => undefined, put: async () => {} } }
 })
-afterEach(() => vi.useRealTimers())
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals() })
 
 describe('/api/ledger', () => {
   it('lists each completed swap with its transactions, and totals the listed swaps by sending chain', async () => {
@@ -42,7 +42,7 @@ describe('/api/ledger', () => {
   })
 
   it('never lists private swaps, duplicates, swaps without an input transaction or other days', async () => {
-    const env = { ERRLOG: kv([rec(T, 10, 'ETH'), rec(T, 900, 'BTC', 'houdini'), rec(T, 70, 'ETH', 'near', { dup: 1 }), rec(T, 5, 'ETH', 'bob', { xi: '' }), rec(T - DAY, 999, 'ETH'), rec(null, 1, 'ETH')]) }
+    const env = { ERRLOG: kv([rec(T, 10, 'ETH'), rec(T, 900, 'BTC', 'houdini'), rec(T, 70, 'ETH', 'near', { dup: 1 }), rec(T, 5, 'ETH', 'bob', { xi: '', xr: 3 }), rec(T - DAY, 999, 'ETH'), rec(null, 1, 'ETH')]) }
     const { body } = await call(env, 'date=2026-12-07')
     expect(body).toMatchObject({ volumeUsd: 10, count: 1 })
     expect(JSON.stringify(body)).not.toContain('bc1qsecretaddress')
@@ -63,6 +63,26 @@ describe('/api/ledger', () => {
     const { body } = await call(env, 'date=2026-12-07')
     expect(body.swaps[0]).toMatchObject({ inTx: H('c'), outTx: H('d') })
     expect(env.ERRLOG.store.get('meta:' + old.name)).toMatchObject({ xi: H('c'), xo: H('d'), usd: 40 })
+  })
+
+  it('asks the route for the transactions of records that never stored them, and gives up after three failed tries', async () => {
+    const tk = (a) => btoa(JSON.stringify({ v: 1, s: 'near', a, d: '0xdest', f: { id: 'ETH.ETH', chain: 'ETH' }, t: { id: 'BTC.BTC', chain: 'BTC' } })).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+    const ok = rec(T, 40, 'ETH', 'near', { xi: '', xo: '' }), bad = rec(T, 9, 'ETH', 'near', { xi: '', xo: '', xr: 1 })
+    const env = { ERRLOG: kv([ok, bad]) }
+    env.ERRLOG.store.set(ok.name, JSON.stringify({ track: tk('0xdeposit'), created: T - 600e3, done: T }))
+    env.ERRLOG.store.set(bad.name, JSON.stringify({ track: tk('0xother'), created: T - 600e3, done: T }))
+    vi.stubGlobal('fetch', vi.fn(async (u) => new Response(JSON.stringify(String(u).includes('0xdeposit')
+      ? { status: 'SUCCESS', updatedAt: new Date(T).toISOString(), quoteResponse: { quoteRequest: { referral: 'merit' } }, swapDetails: { amountInUsd: '40', originChainTxHashes: [{ hash: '0x' + H('e') }], destinationChainTxHashes: [{ hash: H('f') }] } }
+      : { status: 'FAILED' }))))
+    expect((await call(env, 'date=2026-12-07')).status).toBe(503) // the failed one gets another try
+    expect(env.ERRLOG.store.get('meta:' + ok.name)).toMatchObject({ xi: '0x' + H('e'), xo: H('f') })
+    expect(JSON.parse(env.ERRLOG.store.get(ok.name)).tx.in).toBe('0x' + H('e'))
+    expect(env.ERRLOG.store.get('meta:' + bad.name).xr).toBe(2)
+    ok.metadata = env.ERRLOG.store.get('meta:' + ok.name); bad.metadata = env.ERRLOG.store.get('meta:' + bad.name)
+    const { status, body } = await call(env, 'date=2026-12-07')
+    expect(status).toBe(200) // third failure: left out for good
+    expect(body).toMatchObject({ count: 1, volumeUsd: 40 })
+    expect(body.swaps[0].inUrl).toBe('https://etherscan.io/tx/0x' + H('e'))
   })
 
   it('stores finished days only, and returns the stored list past the record window or 410 without one', async () => {
