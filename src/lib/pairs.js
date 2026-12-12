@@ -23,7 +23,7 @@ export const COINS = {
   trx: { sym: "TRX", name: "Tron", id: "TRON.TRX", net: "the Tron network", conf: "about a minute", addr: "a Tron address (starting with T)",
     about: "TRX is the native token of Tron, a network widely used for low-cost stablecoin transfers." },
   atom: { sym: "ATOM", name: "Cosmos", id: "GAIA.ATOM", net: "the Cosmos Hub", conf: "under a minute", addr: "a Cosmos address (starting with cosmos1)",
-    about: "ATOM is the native token of the Cosmos Hub, the centre of the interchain ecosystem." },
+    about: "ATOM is the native token of the Cosmos Hub, the center of the interchain ecosystem." },
   zec: { sym: "ZEC", name: "Zcash", id: "ZEC.ZEC", net: "the Zcash network", conf: "about 10–20 minutes", addr: "a Zcash address (shielded u1 or transparent t1)",
     about: "Zcash is a privacy-focused cryptocurrency. Merit can pay out to a shielded (u1) address through NEAR Intents, so the ZEC you receive lands straight in the shielded pool. Transparent (t1) addresses work on every route." },
   usdt: { sym: "USDT", name: "Tether", id: "ETH.USDT-0XDAC17F958D2EE523A2206206994597C13D831EC7", net: "Ethereum (ERC-20)", conf: "about 1–3 minutes", addr: "an Ethereum address (starting with 0x)",
@@ -41,7 +41,8 @@ export const PAIRS = [
   ...both("eth", ["sol", "xrp", "doge", "ltc", "bnb", "usdt", "usdc", "avax", "trx"]),
   ...both("sol", ["usdt", "usdc", "xrp", "doge"]),
   ["xrp", "usdt"], ["doge", "usdt"], ["ltc", "usdt"], ["usdt", "xrp"], ["usdt", "doge"], ["usdt", "ltc"],
-  ...both("xmr", ["btc", "eth", "usdt", "usdc", "sol", "ltc", "zec"]),
+  ...both("zec", ["eth", "usdt", "sol"]),
+  ...both("xmr", ["btc", "eth", "usdt", "usdc", "sol", "ltc", "zec", "trx", "doge"]),
 ].map(([a, b]) => `${a}-to-${b}`);
 
 export function parsePair(slug) {
@@ -54,12 +55,17 @@ export function parsePair(slug) {
 const fit = (long, short) => (long.length <= 60 ? long : short);
 export const pairTitle = (p) => p.priv
   ? fit(`Swap ${p.from.sym} to ${p.to.sym} — Private ${p.from.name} to ${p.to.name}, No KYC | Merit`, `Swap ${p.from.sym} to ${p.to.sym} Privately, No KYC | Merit`)
+  : p.to.sym === "ZEC" ? fit(`Swap ${p.from.sym} to ZEC — Shielded u1 Payouts, 0% Added Fee | Merit`, `Swap ${p.from.sym} to ZEC — Shielded Payouts, 0% Added | Merit`)
   : fit(`Swap ${p.from.sym} to ${p.to.sym} — Best ${p.from.sym}/${p.to.sym} Rate, 0% Added Fee | Merit`, `Swap ${p.from.sym} to ${p.to.sym} — Best Rate, 0% Added Fee | Merit`);
 export const pairDesc = (p) => p.priv
   ? `Swap ${p.from.name} (${p.from.sym}) to ${p.to.name} (${p.to.sym}) privately: Houdini routes it through two separate exchanges. No sign-up, no KYC.`
+  : p.to.sym === "ZEC" ? `Swap native ${p.from.name} (${p.from.sym}) to Zcash (ZEC) at the best rate, paid to a shielded u1 or transparent t1 address. 0% added, no account.`
+  : p.from.sym === "ZEC" ? `Swap Zcash (ZEC) to native ${p.to.name} (${p.to.sym}) at the best rate. Send from a shielded or transparent wallet. 0% added, no account.`
   : `Swap native ${p.from.name} (${p.from.sym}) to ${p.to.name} (${p.to.sym}) at the best rate from THORChain, NEAR Intents, Chainflip and more. 0% added.`;
 // With the live price on the server (functions/swap/[slug].js): short, so it isn't cut off in search results
-export const pairDescLive = (p, rate) => `1 ${p.from.sym} ≈ ${rate} ${p.to.sym} right now. Swap native ${p.from.name} to ${p.to.name} at the best live cross-chain rate. 0% added.`;
+export const pairDescLive = (p, rate) => `1 ${p.from.sym} ≈ ${rate} ${p.to.sym} right now. ` + (!p.priv && p.to.sym === "ZEC"
+  ? `Swap native ${p.from.name} to Zcash, paid to a shielded u1 or transparent t1 address. 0% added.`
+  : `Swap native ${p.from.name} to ${p.to.name} at the best live cross-chain rate. 0% added.`);
 
 // Extra sections for the most searched pairs (Ahrefs: btc to xmr, xmr to btc, eth to btc, btc to eth, btc to usdt).
 // Verified information only: update this if route support or behaviour changes.
@@ -72,6 +78,15 @@ const EXTRA = {
     { h: "Before you send", p: [
       "You only need an Ethereum address to receive ETH; no ETH is needed in that wallet to get paid. Send the BTC from a wallet you control: THORChain and Maya refund to the address the BTC came from, so an exchange withdrawal can make a refund slow to recover.",
     ] },
+    { h: "Receiving ETH on Base or Arbitrum", p: [
+      "If you plan to use the ETH on Base or Arbitrum, pick ETH on that network in the swap instead of Ethereum mainnet. It arrives there directly, and moving it later costs a fraction of mainnet fees. Most wallets use the same 0x address on all three networks.",
+    ] },
+    { h: "Swapping a large amount of BTC", p: [
+      "Price impact grows with the size of a swap. For large amounts THORChain can stream the swap in smaller parts over a few minutes to get a better average price, and Merit can split a swap across two routes when that pays more. The quote shows the expected payout and time for each option before you confirm.",
+    ] },
+    { h: "How long BTC to ETH takes", p: [
+      "Bitcoin deposits need 1–2 block confirmations, usually 10–30 minutes, before the route swaps. The ETH payout then lands within a few minutes. Merit gives each swap a tracking link, so you can close the tab and check back later.",
+    ] },
   ],
   "eth-to-btc": [
     { h: "Which routes handle ETH to BTC", p: [
@@ -81,11 +96,29 @@ const EXTRA = {
     { h: "Bitcoin address types", p: [
       "Native SegWit (bc1q…) and Taproot (bc1p…) addresses work on every route and keep the payout fee low. Older addresses starting with 1 or 3 work too. Merit checks the address format before you continue.",
     ] },
+    { h: "Sending ETH from an exchange or a wallet", p: [
+      "Send from a wallet you control when you can. THORChain and Maya refund to the address the ETH came from, which for an exchange withdrawal is the exchange's wallet, not yours. NEAR Intents, Relay and Chainflip refund to the address you enter instead, so if you have to send from an exchange, pick one of those routes in the quote list.",
+    ] },
+    { h: "Swapping a large amount of ETH", p: [
+      "Price impact grows with the size of a swap. For large amounts THORChain can stream the swap in smaller parts over a few minutes to get a better average price, and Merit can split a swap across two routes when that pays more. The quote shows the expected payout and time for each option before you confirm.",
+    ] },
+    { h: "How long ETH to BTC takes", p: [
+      "Ethereum deposits confirm in about 1–3 minutes, then the route sends the BTC. Most swaps finish within 10–30 minutes, depending on the route and on Bitcoin's block times; streaming swaps take a little longer. Merit gives each swap a tracking link, so you can close the tab and check back later.",
+    ] },
   ],
   "btc-to-usdt": [
     { h: "Which USDT you receive", p: [
       "This page pays out USDT on Ethereum (ERC-20). In the swap you can pick another network for USDT instead, such as Tron, BNB Chain or Solana; transfers on those networks usually cost far less to move later. Make sure your receiving address matches the network you choose.",
       "Routes that quote BTC → USDT include THORChain, NEAR Intents, Chainflip, Relay and BOB Gateway, depending on the network. Merit compares whichever ones support your choice.",
+    ] },
+    { h: "Picking the USDT network", p: [
+      "USDT on Tron is cheap to move and widely accepted by exchanges and payment apps. USDT on Ethereum is the most widely supported in DeFi, but sending it later costs more in network fees. BNB Chain and Solana sit in between. Pick the network where you'll use the USDT, and paste an address from that same network.",
+    ] },
+    { h: "Sending your BTC", p: [
+      "Send the BTC from a wallet you control. THORChain and Maya refund to the address the BTC came from, so a withdrawal straight from an exchange can make a refund hard to recover. Bitcoin deposits need 1–2 confirmations before the swap runs; the USDT then arrives within minutes.",
+    ] },
+    { h: "Swapping a large amount of BTC", p: [
+      "Price impact grows with the size of a swap. For large amounts THORChain can stream the swap in smaller parts over a few minutes to get a better average price, and Merit can split a swap across two routes when that pays more. The quote shows the expected payout and time for each option before you confirm.",
     ] },
   ],
   "btc-to-xmr": [
@@ -94,12 +127,48 @@ const EXTRA = {
       "Use a fresh Monero subaddress (starting with 8) for each swap. Newly received XMR is locked for 10 blocks, about 20 minutes, before you can spend it; that's normal.",
       "THORChain has announced native Monero swaps, but there's no live XMR pool on it yet. Merit will compare it as a second route once there is.",
     ] },
+    { h: "Why swap BTC to XMR", p: [
+      "Every Bitcoin transaction is public: anyone can see the amounts and follow coins from one address to the next. Monero hides the sender, the receiver and the amount of every transaction by default. Swapping BTC to XMR is how many people get that privacy for funds that started on a public chain.",
+    ] },
+    { h: "What stays visible after a private swap", p: [
+      "Your BTC deposit is an ordinary Bitcoin transaction, so it stays public on the Bitcoin chain like any other payment. What Private mode breaks is the link: the XMR you receive isn't tied on-chain to that deposit.",
+      "To keep it that way, avoid sending the XMR straight back to an exchange account in your name, and don't move the same unusual amount onward right after the swap.",
+    ] },
+    { h: "Choosing a Monero wallet", p: [
+      "Use a wallet that holds your own keys, such as Feather Wallet, Cake Wallet or the official Monero GUI wallet. A fresh subaddress for each swap keeps separate swaps from being grouped by address, and your coins are under your control the moment they arrive.",
+      "Merit adds 0% to the swap. The private route's spread for its two exchange hops and the network fees are already included in the amount the quote shows.",
+    ] },
   ],
   "xmr-to-btc": [
     { h: "How Merit's private XMR to BTC route works", p: [
       "Every XMR swap on Merit runs through Private mode, powered by Houdini: your XMR goes to one exchange, the value moves through a second one, and BTC is paid to your Bitcoin address. Neither exchange sees both ends.",
       "Your refund address has to be a Monero address, because that's where unswapped XMR goes back. Monero deposits need 10 confirmations, about 20 minutes, before the swap starts.",
       "THORChain has announced native Monero swaps, but there's no live XMR pool on it yet. Merit will compare it as a second route once there is.",
+    ] },
+    { h: "Why swap XMR to BTC", p: [
+      "Bitcoin is accepted in far more places than Monero, and several large exchanges have stopped offering XMR in some regions. Merit turns XMR into native BTC without an exchange account, sign-up or KYC.",
+    ] },
+    { h: "Sending your XMR", p: [
+      "Send the exact amount the quote shows in one transfer, from a wallet you control. Monero wallets add the network fee on top, so keep a little extra XMR in the wallet.",
+      "Avoid sending from an exchange: if the swap has to be refunded, the XMR goes back to the refund address you entered, so that address must be a Monero wallet of your own.",
+    ] },
+    { h: "After the BTC arrives", p: [
+      "The BTC payout is a normal Bitcoin transaction and is public from then on, but nothing on-chain links it back to the Monero you sent. Use a fresh Bitcoin address for each swap so separate payouts can't be grouped by address.",
+      "Merit adds 0% to the swap. The private route's spread for its two exchange hops and the network fees are already included in the amount the quote shows.",
+    ] },
+  ],
+  "usdt-to-xmr": [
+    { h: "Before you send USDT", p: [
+      "This page swaps USDT on Ethereum (ERC-20). Sending it needs a small Ethereum network fee paid in ETH, so keep a little ETH in the same wallet. Send the exact USDT amount the quote shows, in one transfer, from a wallet you control.",
+      "Every XMR swap on Merit runs through Private mode: your USDT goes to one exchange, the value moves through a second one, and XMR is paid to your Monero address, so the two ends aren't linked on-chain.",
+      "Merit adds 0% to the swap. The private route's spread for its two exchange hops and the network fees are already included in the amount the quote shows.",
+    ] },
+  ],
+  "eth-to-xmr": [
+    { h: "Before you send ETH", p: [
+      "Send the exact ETH amount the quote shows, in one transfer, from a wallet you control, and keep a little extra ETH in the wallet for the network fee.",
+      "Every XMR swap on Merit runs through Private mode: your ETH goes to one exchange, the value moves through a second one, and XMR is paid to your Monero address, so the two ends aren't linked on-chain.",
+      "Merit adds 0% to the swap. The private route's spread for its two exchange hops and the network fees are already included in the amount the quote shows.",
     ] },
   ],
 };
@@ -179,13 +248,21 @@ function privContent(p, A, B, related) {
 export function pairStaticHtml(p) {
   const c = pairContent(p);
   const e = (t) => String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-  return `<main class="pair-static"><h1>${e(c.h1)}</h1><p>${e(c.lead)}</p><!--pair-live-->${[...c.sections, ...c.extra].map((s) => `<h2>${e(s.h)}</h2>${s.list ? `<ol>${s.list.map((x) => `<li>${e(x)}</li>`).join("")}</ol>` : ""}${(s.p || []).map((x) => `<p>${e(x)}</p>`).join("")}`).join("")}<h2>FAQ</h2>${c.faq.map(([q, a]) => `<h3>${e(q)}</h3><p>${e(a)}</p>`).join("")}<h2>Related swaps</h2><ul>${c.related.map((r) => `<li><a href="/swap/${r.slug}">Swap ${e(r.label)}</a></li>`).join("")}</ul></main>`;
+  return `<main class="pair-static"><h1>${e(c.h1)}</h1><p>${e(c.lead)}</p><!--pair-live-->${[...c.sections, ...c.extra].map((s) => `<h2>${e(s.h)}</h2>${s.list ? `<ol>${s.list.map((x) => `<li>${e(x)}</li>`).join("")}</ol>` : ""}${(s.p || []).map((x) => `<p>${e(x)}</p>`).join("")}`).join("")}<h2>FAQ</h2>${c.faq.map(([q, a]) => `<h3>${e(q)}</h3><p>${e(a)}</p>`).join("")}<h2>Related swaps</h2><ul>${c.related.map((r) => `<li><a href="/swap/${r.slug}">Swap ${e(r.label)}</a></li>`).join("")}</ul>${pairHub(p) ? `<p><a href="/${pairHub(p)[0]}">All ${pairHub(p)[1]} swaps</a></p>` : ""}</main>`;
 }
+
+// The coin hub a pair belongs to (/monero for every XMR pair, /zcash for ZEC pairs): [slug, name] or null
+export const pairHub = (p) => (p.a === "xmr" || p.b === "xmr" ? ["monero", "Monero"] : p.a === "zec" || p.b === "zec" ? ["zcash", "Zcash"] : null);
 
 // Structured data for the FAQ (can appear as Q&A in Google)
 export function pairJsonLd(p) {
   const c = pairContent(p);
-  return JSON.stringify({ "@context": "https://schema.org", "@type": "FAQPage", mainEntity: c.faq.map(([q, a]) => ({ "@type": "Question", name: q, acceptedAnswer: { "@type": "Answer", text: a } })) });
+  const site = "https://meritswap.com", hb = pairHub(p);
+  const crumbs = [["Merit", site], ["Swap pairs", `${site}/pairs`], ...(hb ? [[hb[1], `${site}/${hb[0]}`]] : []), [`${p.from.sym} to ${p.to.sym}`, `${site}/swap/${p.slug}`]];
+  return JSON.stringify({ "@context": "https://schema.org", "@graph": [
+    { "@type": "FAQPage", mainEntity: c.faq.map(([q, a]) => ({ "@type": "Question", name: q, acceptedAnswer: { "@type": "Answer", text: a } })) },
+    { "@type": "BreadcrumbList", itemListElement: crumbs.map(([name, item], i) => ({ "@type": "ListItem", position: i + 1, name, item })) },
+  ] });
 }
 
 // Table values from the server's price summary (functions/_shared/pairquote.js): best route, 1-unit rate, conversion table
@@ -208,6 +285,6 @@ export function pairGroups() {
 }
 export function pairsStaticHtml() {
   const e = (t) => String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-  return `<main class="pair-static"><h1>Crypto swap pairs</h1><p>Swap native coins across chains. Every pair compares THORChain, Maya, NEAR Intents, Chainflip, Relay, BOB Gateway and Layerswap live, with 0% added fee. Monero (XMR) pairs use Private mode, powered by Houdini.</p>`
+  return `<main class="pair-static"><h1>Crypto swap pairs</h1><p>Swap native coins across chains. Every pair compares THORChain, Maya, NEAR Intents, Chainflip, Relay, BOB Gateway and Layerswap live, with 0% added fee. Monero (XMR) pairs use Private mode, powered by Houdini.</p><p>Guides by coin: <a href="/monero">Monero (XMR) swaps</a> · <a href="/zcash">Zcash (ZEC) swaps</a></p>`
     + pairGroups().map((g) => `<h2>Swap ${e(g.coin.name)} (${e(g.coin.sym)})</h2><ul>${g.pairs.map((p) => `<li><a href="/swap/${p.slug}">Swap ${e(p.from.sym)} to ${e(p.to.sym)}</a></li>`).join("")}</ul>`).join("") + `</main>`;
 }
