@@ -5,7 +5,9 @@
   "license": "AGPL-3.0-only",
   "homepage": "https://meritswap.com",
   "type": "module",
-  "engines": { "node": ">=20" },
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
     "test": "vitest run",
     "verify-site": "node scripts/verify-site.mjs"
@@ -21,6 +23,9 @@
     "cashaddrjs": "^0.4.4",
     "ethers": "^6.17.0",
     "ripple-address-codec": "^5.0.0",
-    "vitest": "^3.2.0"
+    "vitest": "^5.1.2"
+  },
+  "overrides": {
+    "ws": "^8.23.2"
   }
 }
