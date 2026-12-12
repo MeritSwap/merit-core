@@ -18,7 +18,7 @@
   },
   "devDependencies": {
     "bech32": "^2.0.0",
-    "bs58": "^5.0.0",
+    "bs58": "^6.0.0",
     "bs58check": "^3.0.1",
     "cashaddrjs": "^0.4.4",
     "ethers": "^6.17.0",
