@@ -49,9 +49,11 @@ describe('/api/ledger', () => {
   })
 
   it('links THORChain swaps to the THORChain explorer and names unmapped chains "other"', async () => {
-    const env = { ERRLOG: kv([rec(T, 20, 'TRON', 'thorchain', { xi: 'C0FFEE'.padEnd(64, '0').toUpperCase() }), rec(T, 3, 'NEWCHAIN')]) }
+    const env = { ERRLOG: kv([rec(T, 20, 'TRON', 'thorchain', { xi: 'C0FFEE'.padEnd(64, '0').toUpperCase(), xo: H('B') }), rec(T, 3, 'NEWCHAIN')]) }
     const { body } = await call(env, 'date=2026-12-07')
-    expect(body.swaps.find((s) => s.route === 'thorchain').inUrl).toMatch(/^https:\/\/runescan\.io\/tx\//)
+    const thor = body.swaps.find((s) => s.route === 'thorchain')
+    expect(thor.inUrl).toMatch(/^https:\/\/runescan\.io\/tx\/C0FFEE/)
+    expect(thor.outUrl).toBe(`https://mempool.space/tx/${H('b')}`)
     expect(body.chains).toEqual({ tron: 20, other: 3 })
     expect(body.swaps.find((s) => s.from.chain === 'other').inUrl).toBeUndefined()
   })

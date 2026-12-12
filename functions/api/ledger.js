@@ -50,7 +50,7 @@ export async function onRequestGet({ request, env, waitUntil }) {
   if (!Number.isFinite(start) || start > Date.now()) return json({ message: 'Date is in the future.' }, 400)
   if (!env.ERRLOG) return json({ message: 'Swap records are not available right now.' }, 503)
   const ended = end <= Date.now(), ttl = ended ? 86400 : 600
-  const key = new Request(`${url.origin}/__cache/ledger-v2-${date}`)
+  const key = new Request(`${url.origin}/__cache/ledger-v3-${date}`)
   const hit = await caches.default.match(key)
   if (hit) return json(await hit.json(), 200, ttl)
 

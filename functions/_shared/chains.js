@@ -20,10 +20,13 @@ const EXPLORER = {
   HYPE: 'https://hyperevmscan.io/tx/', POL: 'https://polygonscan.com/tx/', OP: 'https://optimistic.etherscan.io/tx/',
 }
 const EVM = new Set(['ETH', 'BSC', 'AVAX', 'BASE', 'ARB', 'HYPE', 'POL', 'OP'])
+// Explorers of these chains expect lowercase hex ids (THORChain reports them in uppercase)
+const LOWER = new Set(['BTC', 'LTC', 'DOGE', 'BCH', 'ZEC', 'DASH', 'TRON'])
 
 export function txUrl(chain, hash) {
   const base = EXPLORER[chain]
   if (!base || typeof hash !== 'string' || !hash) return undefined
-  const h = EVM.has(chain) && /^[0-9a-fA-F]{64}$/.test(hash) ? `0x${hash.toLowerCase()}` : hash
+  const hex = /^[0-9a-fA-F]{64}$/.test(hash)
+  const h = EVM.has(chain) && hex ? `0x${hash.toLowerCase()}` : LOWER.has(chain) && hex ? hash.toLowerCase() : hash
   return base + encodeURIComponent(h)
 }
