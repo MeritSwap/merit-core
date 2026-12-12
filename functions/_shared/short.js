@@ -219,6 +219,9 @@ export function deliveredAt(created, at, live, now = Date.now()) {
   if (live && created && now - created <= LATE_MS) return { t: now, real: false }
   return null
 }
+// Transaction ids in the record's metadata, so the public swap record (/api/ledger) can list them without reading
+// every record: xi input, xo payout; '' when the route reported none (so the record isn't looked up again)
+export const txMeta = (tx) => ({ xi: String(tx?.in || '').slice(0, 100), xo: String(tx?.out || '').slice(0, 100) })
 // extra: small flags kept on the record and in its metadata (rf: NEAR Intents referral confirmed)
 export async function markDone(kv, key, rec, o, usd, ref, tx, at = 0, live = false, extra = {}) {
   const done = Date.now()
@@ -226,7 +229,7 @@ export async function markDone(kv, key, rec, o, usd, ref, tx, at = 0, live = fal
   const rk = ref ? `c:${String(ref).slice(0, 200)}` : null
   const owner = rk ? await kv.get(rk) : null
   const dup = !!(owner && owner !== key)
-  await kv.put(key, JSON.stringify({ ...rec, done, usd, ...extra, ...(del ? { at: del.t } : {}), ...(tx ? { tx } : {}), ...(dup ? { dup: owner.slice(2) } : {}) }), { expirationTtl: TTL, metadata: swapMeta(o, { created: rec.created, done, usd, ...extra, ...(del ? { at: del.t } : {}), ...(dup ? { dup: 1 } : {}) }) })
+  await kv.put(key, JSON.stringify({ ...rec, done, usd, ...extra, ...(del ? { at: del.t } : {}), ...(tx ? { tx } : {}), ...(dup ? { dup: owner.slice(2) } : {}) }), { expirationTtl: TTL, metadata: swapMeta(o, { created: rec.created, done, usd, ...extra, ...txMeta(tx), ...(del ? { at: del.t } : {}), ...(dup ? { dup: 1 } : {}) }) })
   if (dup) return false
   if (owner === key) return true // this record was already counted
   if (rk && !owner) await kv.put(rk, key, { expirationTtl: 400 * 86400 })

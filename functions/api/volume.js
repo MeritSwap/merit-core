@@ -12,15 +12,8 @@
 // a zero, so a rerun or backfill never replaces a real total with an empty day. Anything that keeps the day from being
 // totalled in full (no storage binding, an incomplete record list) is an error, never a zero.
 import { parseTrack, nearTagged, TTL } from '../_shared/short.js'
+import { CHAIN } from '../_shared/chains.js'
 
-const CHAIN = {
-  BTC: 'bitcoin', ETH: 'ethereum', BSC: 'bsc', AVAX: 'avax', BASE: 'base', ARB: 'arbitrum', SOL: 'solana', TRON: 'tron',
-  LTC: 'litecoin', DOGE: 'doge', BCH: 'bitcoincash', ZEC: 'zcash', XMR: 'monero', XRP: 'ripple', GAIA: 'cosmos',
-  THOR: 'thorchain', DASH: 'dash', ADA: 'cardano', HOOD: 'robinhood', HYPE: 'hyperliquid', MAYA: 'mayachain',
-  POL: 'polygon', OP: 'optimism', MON: 'monad', UNI: 'unichain', SONIC: 'sonic', BERA: 'berachain', LINEA: 'linea',
-  ZKS: 'era', MEGA: 'megaeth', SCR: 'scroll', MNT: 'mantle', CELO: 'celo', CRO: 'cronos', WLD: 'wc', ABS: 'abstract',
-  INK: 'ink', KAT: 'katana', SONE: 'soneium', XPL: 'plasma', ARC: 'arc', ELYS: 'elysium', FLOW: 'flow',
-}
 const RETAIN_DAYS = 80 // swap records live 90 days from creation; days older than this may have lost some of them
 const CHECKS = 10 // older NEAR records re-checked per request (each takes a read, a 1Click call and a write)
 const cents = (n) => Math.round(n * 100) / 100
