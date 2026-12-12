@@ -1,4 +1,4 @@
-// /api/volume: one UTC day's completed volume by sending chain, and what happens after the swap records expire
+// /api/volume: one UTC day's completed volume by sending chain and by route, and what happens after the records expire
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 const { onRequestGet } = await import('../functions/api/volume.js')
 
@@ -12,13 +12,14 @@ function kv(records = [], { complete = true } = {}) {
     put: async (k, v) => { store.set(k, v) },
   }
 }
-const rec = (done, usd, fc, extra = {}) => ({ name: 't:' + Math.random(), metadata: { done, usd, fc, ...extra } })
-async function call(env, date) {
+const rec = (done, usd, fc, s = 'near', extra = {}) => ({ name: 't:' + Math.random(), metadata: { done, usd, fc, s, ...extra } })
+async function call(env, query) {
   const tasks = []
-  const res = await onRequestGet({ request: new Request(`https://meritswap.com/api/volume?date=${date}`), env, waitUntil: (p) => tasks.push(p) })
+  const res = await onRequestGet({ request: new Request(`https://meritswap.com/api/volume?${query}`), env, waitUntil: (p) => tasks.push(p) })
   await Promise.all(tasks)
   return { status: res.status, body: await res.json() }
 }
+const T = Date.parse('2026-12-07T10:00:00Z')
 
 beforeEach(() => {
   vi.useFakeTimers(); vi.setSystemTime(new Date('2026-12-12T12:00:00Z'))
@@ -28,46 +29,60 @@ afterEach(() => vi.useRealTimers())
 
 describe('/api/volume', () => {
   it('totals completed swaps of the day by sending chain, skipping duplicates and other days', async () => {
-    const t = Date.parse('2026-12-07T10:00:00Z')
-    const env = { ERRLOG: kv([rec(t, 100, 'ETH'), rec(t + 1000, 50.5, 'BTC'), rec(t, 70, 'ETH', { dup: 1 }), rec(t - DAY, 999, 'ETH'), rec(null, 5, 'ETH')]) }
-    const { status, body } = await call(env, '2026-12-07')
+    const env = { ERRLOG: kv([rec(T, 100, 'ETH'), rec(T + 1000, 50.5, 'BTC', 'thorchain'), rec(T, 70, 'ETH', 'near', { dup: 1 }), rec(T - DAY, 999, 'ETH'), rec(null, 5, 'ETH')]) }
+    const { status, body } = await call(env, 'date=2026-12-07')
     expect(status).toBe(200)
-    expect(body).toEqual({ date: '2026-12-07', volumeUsd: 150.5, swaps: 2, chains: { ethereum: 100, bitcoin: 50.5 } })
+    expect(body).toMatchObject({ date: '2026-12-07', final: true, volumeUsd: 150.5, swaps: 2, chains: { ethereum: 100, bitcoin: 50.5 } })
   })
 
-  it('stores a finished day for good, but not the day in progress', async () => {
-    const env = { ERRLOG: kv([rec(Date.parse('2026-12-07T10:00:00Z'), 100, 'ETH')]) }
-    await call(env, '2026-12-07')
-    expect(JSON.parse(env.ERRLOG.store.get('vol:d:2026-12-07')).volumeUsd).toBe(100)
-    await call(env, '2026-12-12')
+  it('splits the day by route, and ?source returns one route alone', async () => {
+    const env = { ERRLOG: kv([rec(T, 100, 'ETH'), rec(T, 20, 'XRP'), rec(T, 50, 'BTC', 'thorchain'), rec(T, 9, 'XMR', 'houdini')]) }
+    const all = (await call(env, 'date=2026-12-07')).body
+    expect(Object.keys(all.sources)).toEqual(['houdini', 'near', 'thorchain'])
+    const { body } = await call(env, 'date=2026-12-07&source=near')
+    expect(body).toEqual({ date: '2026-12-07', final: true, source: 'near', volumeUsd: 120, swaps: 2, chains: { ethereum: 100, ripple: 20 } })
+    expect((await call(env, 'date=2026-12-07&source=relay')).body).toMatchObject({ volumeUsd: 0, swaps: 0, chains: {} })
+  })
+
+  it('makes the chain values add up to the total, and names unmapped chains "other"', async () => {
+    const env = { ERRLOG: kv([rec(T, 0.004, 'ETH'), rec(T, 0.004, 'ETH'), rec(T, 10.006, 'BTC'), rec(T, 3, 'NEWCHAIN')]) }
+    const { body } = await call(env, 'date=2026-12-07')
+    expect(body.chains).toEqual({ ethereum: 0.01, bitcoin: 10.01, other: 3 })
+    expect(body.volumeUsd).toBe(13.02)
+  })
+
+  it('marks the running day as not final and stores only finished days', async () => {
+    const env = { ERRLOG: kv([rec(T, 100, 'ETH'), rec(Date.parse('2026-12-12T09:00:00Z'), 5, 'ETH')]) }
+    expect((await call(env, 'date=2026-12-12')).body.final).toBe(false)
     expect(env.ERRLOG.store.has('vol:d:2026-12-12')).toBe(false)
+    await call(env, 'date=2026-12-07')
+    expect(JSON.parse(env.ERRLOG.store.get('vol:d:2026-12-07')).sources.near.volumeUsd).toBe(100)
   })
 
-  it('returns the stored total for a day past the record window, even with no records left', async () => {
+  it('returns the stored totals for a day past the record window, even with no records left', async () => {
     const env = { ERRLOG: kv([]) }
-    env.ERRLOG.store.set('vol:d:2026-08-01', JSON.stringify({ date: '2026-08-01', volumeUsd: 1234.5, swaps: 3, chains: { bitcoin: 1234.5 } }))
-    const { status, body } = await call(env, '2026-08-01')
-    expect(status).toBe(200)
-    expect(body.volumeUsd).toBe(1234.5)
+    env.ERRLOG.store.set('vol:d:2026-08-01', JSON.stringify({ date: '2026-08-01', final: true, volumeUsd: 1234.5, swaps: 3, chains: { bitcoin: 1234.5 }, sources: { near: { volumeUsd: 1234.5, swaps: 3, chains: { bitcoin: 1234.5 } } } }))
+    expect((await call(env, 'date=2026-08-01')).body.volumeUsd).toBe(1234.5)
+    expect((await call(env, 'date=2026-08-01&source=near')).body.volumeUsd).toBe(1234.5)
   })
 
-  it('answers 410 instead of zero for an old day with no stored total', async () => {
-    const env = { ERRLOG: kv([]) }
-    const { status, body } = await call(env, '2026-08-01')
+  it('answers 410 instead of zero for an old day with no stored totals', async () => {
+    const { status, body } = await call({ ERRLOG: kv([]) }, 'date=2026-08-01&source=near')
     expect(status).toBe(410)
     expect(body.volumeUsd).toBeUndefined()
   })
 
-  it('fails instead of undercounting when the record list is incomplete', async () => {
-    const env = { ERRLOG: kv([rec(Date.parse('2026-12-07T10:00:00Z'), 100, 'ETH')], { complete: false }) }
-    const { status } = await call(env, '2026-12-07')
-    expect(status).toBe(503)
+  it('fails instead of answering zero when the day cannot be totalled in full', async () => {
+    const env = { ERRLOG: kv([rec(T, 100, 'ETH')], { complete: false }) }
+    expect((await call(env, 'date=2026-12-07')).status).toBe(503)
     expect(env.ERRLOG.store.has('vol:d:2026-12-07')).toBe(false)
+    expect((await call({}, 'date=2026-12-07')).status).toBe(503)
   })
 
-  it('rejects bad and future dates', async () => {
+  it('rejects bad dates, future dates and malformed sources', async () => {
     const env = { ERRLOG: kv([]) }
-    expect((await call(env, '12-07-2026')).status).toBe(400)
-    expect((await call(env, '2026-12-20')).status).toBe(400)
+    expect((await call(env, 'date=12-07-2026')).status).toBe(400)
+    expect((await call(env, 'date=2026-12-20')).status).toBe(400)
+    expect((await call(env, 'date=2026-12-07&source=NEAR!')).status).toBe(400)
   })
 })

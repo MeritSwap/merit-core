@@ -43,7 +43,10 @@ describe('valid addresses are accepted', () => {
 describe('one-character typos are rejected', () => {
   const evmValid = (m) => { const h = m.slice(2); if (h === h.toLowerCase() || h === h.toUpperCase()) return true; try { return getAddress(m) === m; } catch { return false; } };
   const B58 = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz', BECH = 'qpzry9x8gf2tvdw0s3jn54khce6mua7l';
-  const typo = (a) => {
+  // Returns a one-character typo of a, or null when none of 200 draws is a real typo (an EVM address with almost no
+  // letters, where nearly every change still passes the checksum). Bounded so such an address can't recurse forever.
+  const typo = (a, tries = 200) => {
+    if (tries <= 0) return null;
     const evm = a.startsWith('0x');
     const body = a.includes(':') ? a.indexOf(':') + 1 : 0;
     const bechLike = /^(bc1|ltc1|cosmos1|thor1|addr1|u1|bitcoincash:|[qp][02-9ac-hj-np-z]{41}$)/i.test(a);
@@ -56,14 +59,14 @@ describe('one-character typos are rejected', () => {
     // EIP-55 can't catch every typo: one that leaves all letters in one case is a valid unchecksummed address, and
     // with few letters a changed digit can still match the checksum by chance. Such typos are valid for every
     // wallet (ethers agrees), so they say nothing about this check: draw another one.
-    if (evm && evmValid(m)) return typo(a);
+    if (evm && evmValid(m)) return typo(a, tries - 1);
     return m;
   };
   // Solana and Monero have no checksum; all-lowercase EVM addresses neither
   const checked = valid.filter(([c, a]) => !['SOL', 'XMR'].includes(c) && !(a.startsWith('0x') && a.slice(2) === a.slice(2).toLowerCase()));
   test(`${checked.length * 5} typos of checksummed addresses`, () => {
     const missed = [];
-    for (const [c, a] of checked) for (let k = 0; k < 5; k++) { const m = typo(a); if (isValidAddress(c, m)) missed.push([c, a, m]); }
+    for (const [c, a] of checked) for (let k = 0; k < 5; k++) { const m = typo(a); if (m !== null && isValidAddress(c, m)) missed.push([c, a, m]); }
     expect(missed).toEqual([]);
   });
 });
