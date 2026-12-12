@@ -37,6 +37,8 @@ const UPSTREAM = {
   // GeckoTerminal (Any token page): trending tokens on a chain, pools by volume, token security info.
   // If COINGECKO_DEMO_KEY is set, CoinGecko's onchain endpoint (per-key quota); otherwise the public GeckoTerminal.
   gt: ['https://api.geckoterminal.com/api/v2/'],
+  // Garden (native BTC atomic swaps): key GARDEN_APP_ID, sent in the garden-app-id header. Prices only for now.
+  garden: ['https://api.garden.finance/'],
 }
 
 // GET responses that are the same for everyone are cached briefly at the edge: faster, and it protects the quota.
@@ -62,6 +64,7 @@ const CACHE = [
   ['dex', /^tokens\/v1\//, 60],
   ['gt', /^networks\/[a-z0-9_-]+\/(trending_pools|pools)$/, 300],
   ['gt', /^networks\/[a-z0-9_-]+\/tokens\/0x[0-9a-f]{40}\/info$/, 1800],
+  ['garden', /^v2\/(assets|policy)$/, 600],
 ]
 
 // For services with a key, only the endpoints a swap needs are allowed, so the proxy can't be used for anything else
@@ -83,6 +86,8 @@ const ALLOWED = {
   // enabled: whether a key is set (not forwarded upstream). Creating an address is POST only, status is GET only.
   aurora: [/^enabled$/, /^persistent-deposit-address$/, /^persistent-deposit-address-data$/, /^persistent-deposit-status$/],
   gt: [/^networks\/[a-z0-9_-]{2,24}\/(trending_pools|pools)$/, /^networks\/[a-z0-9_-]{2,24}\/tokens\/0x[0-9a-f]{40}\/info$/],
+  // Read-only: asset list, route policy and price quotes. Orders are not opened through Merit yet.
+  garden: [/^v2\/(assets|policy|quote)$/],
   dex: [/^latest\/dex\/search$/, /^tokens\/v1\/[a-z0-9-]{2,24}\/0x[0-9a-fA-F]{40}(,0x[0-9a-fA-F]{40}){0,29}$/],
 }
 
@@ -162,6 +167,7 @@ const json = (status, message) => new Response(JSON.stringify({ message }), { st
 const hasFee = (list) => Array.isArray(list) ? list.length > 0 : list != null
 export function outsideFeeProblem(service, path, method, body, search) {
   if (service === 'bob' && path === 'v4/get-quote' && new URLSearchParams(search).has('affiliates')) return 'fees'
+  if (service === 'garden' && /affiliate/i.test(search || '')) return 'fees'
   if (method !== 'POST' || !body) return ''
   if (!['1click', 'relay', 'bob'].includes(service)) return ''
   let j
@@ -184,7 +190,7 @@ export function outsideFeeProblem(service, path, method, body, search) {
 
 // Simple request limit (per IP, per minute). Each Cloudflare server keeps its own counter; the goal is to make
 // abuse (burning through our keys' quota) harder, never to get in the way of a normal user.
-const LIMITS = { '1click': 120, relay: 120, dex: 120, gt: 60, houdini: 30, bob: 120, layerswap: 120, aurora: 60, default: 600 }
+const LIMITS = { '1click': 120, relay: 120, dex: 120, gt: 60, houdini: 30, bob: 120, layerswap: 120, aurora: 60, garden: 120, default: 600 }
 const hits = new Map()
 function limited(ip, service) {
   const max = LIMITS[service] || LIMITS.default
@@ -205,7 +211,7 @@ export async function onRequest({ request, env, params, waitUntil }) {
   const internal = isInternal(request)
   if (!internal && limited(request.headers.get('cf-connecting-ip') || 'unknown', service)) return json(429, 'Too many requests. Please wait a minute and try again.')
   if (!['GET', 'POST'].includes(request.method)) return json(405, 'Method not allowed')
-  if ((service === 'dex' || service === 'gt') && request.method !== 'GET') return json(405, 'Method not allowed')
+  if ((service === 'dex' || service === 'gt' || service === 'garden') && request.method !== 'GET') return json(405, 'Method not allowed')
   const path = rest.join('/')
   if (ALLOWED[service] && !ALLOWED[service].some((r) => r.test(path))) return json(404, 'Not found')
   if (service === 'bob' && bobBlocked(request.cf)) return json(451, 'BOB Gateway is not available in your region.')
@@ -244,6 +250,11 @@ export async function onRequest({ request, env, params, waitUntil }) {
     if (k) { headers['x-cg-demo-api-key'] = k; gtBases = ['https://api.coingecko.com/api/v3/onchain/', ...bases] }
   }
   if (service === 'relay' && (env.RELAY_API_KEY || '').trim()) headers['x-api-key'] = env.RELAY_API_KEY.trim()
+  if (service === 'garden') {
+    const k = (env.GARDEN_APP_ID || '').trim()
+    if (!k) return json(503, 'Garden is not configured.')
+    headers['garden-app-id'] = k
+  }
   if (service === 'bob') {
     headers['user-agent'] = 'meritswap.com (+https://meritswap.com)'
     const k = (env.BOB_API_KEY || '').trim()
