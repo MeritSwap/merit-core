@@ -34,7 +34,7 @@ describe('verifyLink', () => {
   test('Houdini: order must pay the link\'s recipient', async () => {
     stub([[/orders\/abcdef12/, 200, { depositAddress: DEP, receiverAddress: EVIL }]]);
     expect(await verifyLink(link({ source: 'houdini', id: 'abcdef12' }))).toBe(false);
-    stub([[/orders\/abcdef12/, 200, { depositAddress: DEP, receiverAddress: DEST }]]);
+    stub([[/orders\/abcdef12/, 200, { depositAddress: DEP, receiverAddress: DEST, refundAddress: DEST }]]);
     expect(await verifyLink(link({ source: 'houdini', id: 'abcdef12' }))).toBe(true);
     stub([[/orders\//, 404, {}]]);
     expect(await verifyLink(link({ source: 'houdini', id: 'abcdef12' }))).toBe(false);
@@ -43,7 +43,7 @@ describe('verifyLink', () => {
     const id = '123e4567-e89b-12d3-a456-426614174000';
     stub([[/swaps\//, 200, { data: { swap: { destination_address: DEST }, deposit_actions: [{ to_address: EVIL }] } }]]);
     expect(await verifyLink(link({ source: 'layerswap', id }))).toBe(false);
-    stub([[/swaps\//, 200, { data: { swap: { destination_address: DEST }, deposit_actions: [{ to_address: DEP }] } }]]);
+    stub([[/swaps\//, 200, { data: { swap: { destination_address: DEST, refund_address: DEST }, deposit_actions: [{ to_address: DEP }] } }]]);
     expect(await verifyLink(link({ source: 'layerswap', id }))).toBe(true);
     stub([[/swaps\//, 200, { data: { swap: { destination_address: DEST } } }]]);
     expect(await verifyLink(link({ source: 'layerswap', id }))).toBe(null);
@@ -58,5 +58,29 @@ describe('verifyLink', () => {
     expect(await verifyLink(th())).toBe(false);
     expect(await verifyLink(th({ reference: undefined }))).toBe(null);
   });
+  test('NEAR: a refund address that isn\'t the link\'s is fake, and a link must name it', async () => {
+    stub([tokens, nearSt(DEST)]);
+    expect(await verifyLink(link({ refundAddr: EVIL }))).toBe(false);
+    expect(await verifyLink(link({ refundAddr: '' }))).toBe(false);
+  });
+  test('NEAR limit order: the refund address must match too', async () => {
+    const ord = (refundTo) => [/v0\/orders\/order_abc123/, 200, { data: { attributes: { depositAddress: DEP, recipient: DEST, refundTo } } }];
+    stub([ord(EVIL)]);
+    expect(await verifyLink(link({ kind: 'limit', id: 'order_abc123' }))).toBe(false);
+    stub([ord(DEST)]);
+    expect(await verifyLink(link({ kind: 'limit', id: 'order_abc123' }))).toBe(true);
+    expect(await verifyLink(link({ kind: 'limit', id: 'order_abc123', refundAddr: '' }))).toBe(false);
+  });
+  test('Houdini and Layerswap: a different refund address is fake, a missing one isn\'t confirmed', async () => {
+    stub([[/orders\/abcdef12/, 200, { depositAddress: DEP, receiverAddress: DEST, refundAddress: EVIL }]]);
+    expect(await verifyLink(link({ source: 'houdini', id: 'abcdef12' }))).toBe(false);
+    stub([[/orders\/abcdef12/, 200, { depositAddress: DEP, receiverAddress: DEST }]]);
+    expect(await verifyLink(link({ source: 'houdini', id: 'abcdef12' }))).toBe(null);
+    expect(await verifyLink(link({ source: 'houdini', id: 'abcdef12', refundAddr: '' }))).toBe(true);
+    const id = '123e4567-e89b-12d3-a456-426614174000';
+    stub([[/swaps\//, 200, { data: { swap: { destination_address: DEST, refund_address: EVIL }, deposit_actions: [{ to_address: DEP }] } }]]);
+    expect(await verifyLink(link({ source: 'layerswap', id }))).toBe(false);
+  });
+
   test('a link without an address or recipient is fake', async () => { expect(await verifyLink(link({ dest: '' }))).toBe(false); });
 });

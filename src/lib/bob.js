@@ -181,6 +181,8 @@ export async function bobOpen({ from, to, amount, dest, refundAddr, slippageBps,
   return {
     source: "bob",
     id: r.orderId,
+    // Merit's open tag for this order (from the proxy): lets the server count the swap as opened here
+    ...(typeof order?.merit_open === "string" && /^[A-Za-z0-9_-]{24}$/.test(order.merit_open) ? { openTag: order.merit_open } : {}),
     address: r.address,
     amount: String(amount),
     qr,

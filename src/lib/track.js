@@ -16,6 +16,8 @@ export function encodeTrack(ch) {
     w: ch.wallet ? 1 : undefined, h: ch.wallet ? ch.hash || undefined : undefined,
     // THORChain wallet-free reference: lets a link opened elsewhere be checked against THORChain (linkcheck.js)
     g: ch.reference || undefined,
+    // Open tag from Merit's server (BOB Gateway orders): proves the order was opened through Merit
+    x: ch.openTag || undefined,
   };
   const bytes = new TextEncoder().encode(JSON.stringify(o));
   let bin = ""; bytes.forEach((b) => { bin += String.fromCharCode(b); });
@@ -33,6 +35,7 @@ export function decodeTrack(str) {
       refundAddr: o.r || "", inUsd: Number(o.u) || 0, expectedOut: Number(o.o) || 0, createdAt: Number(o.c) || Date.now(), expiresAt: Number(o.e) || 0,
       fromLink: true,
       ...(o.g ? { reference: String(o.g) } : {}),
+      ...(typeof o.x === "string" ? { openTag: o.x } : {}),
       ...(o.w ? { wallet: true, hash: o.h || "" } : {}),
       ...(o.k === "limit" ? { kind: "limit", limit: { price: Number(o.l?.p) || 0, orderExpiresAt: Number(o.l?.x) || 0 } } : {}),
     };

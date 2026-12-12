@@ -4,6 +4,7 @@
 // they never reach the browser.
 
 import { isInternal } from '../_shared/internal-mark.js'
+import { openTag } from '../_shared/short.js'
 
 // Ordered address list per service: if the first returns 429/5xx, the next is tried.
 // THORChain's own official endpoints back up Liquify (Liquify applies a daily per-IP quota, and since
@@ -316,6 +317,13 @@ export async function onRequest({ request, env, params, waitUntil }) {
   if (service === '1click' && path === 'v0/orders' && request.method === 'POST' && r.ok) {
     const j = await r.json().catch(() => null)
     if (j?.data?.id) j.meta = { ...(j.meta || {}), meritCancel: await cancelToken(env, String(j.data.id)) }
+    return new Response(JSON.stringify(j), { status: r.status, headers: out })
+  }
+  // A newly created BOB Gateway order: add the open tag, so the swap record can prove the order was opened through Merit
+  if (service === 'bob' && path === 'v4/create-order' && request.method === 'POST' && r.ok) {
+    const j = await r.json().catch(() => null)
+    const id = j?.onramp?.order_id || j?.onramp?.orderId
+    if (j && id) j.merit_open = await openTag(env, 'bob', String(id))
     return new Response(JSON.stringify(j), { status: r.status, headers: out })
   }
   const res = new Response(r.body, { status: r.status, headers: out })

@@ -64,6 +64,26 @@ export function limited(request, max) {
   return h.n > max
 }
 
+// New swap records per IP per hour (counted in Cloudflare's cache per data center, plus memory as a fallback). A real
+// user opens at most a few swaps an hour (deposit addresses are capped at 8 per hour); this stops one connection from
+// filling the KV store and its daily write quota with made-up records.
+export const RECORD_MAX = 20
+const recs = new Map()
+export async function recordLimited(request) {
+  const ip = request.headers.get('cf-connecting-ip') || 'unknown', now = Date.now()
+  const h = [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode('rec|' + ip)))].slice(0, 12).map((b) => b.toString(16).padStart(2, '0')).join('')
+  const key = new Request(`https://meritswap.com/__rl/rec/${h}`)
+  let list = recs.get(h) || []
+  try { const hit = await caches.default.match(key); if (hit) { const c = await hit.json(); if (Array.isArray(c) && c.length > list.length) list = c } } catch { /* memory only */ }
+  list = list.filter((t) => now - t < 3600_000)
+  if (list.length >= RECORD_MAX) return true
+  list.push(now)
+  recs.set(h, list)
+  if (recs.size > 5000) for (const [k, v] of recs) if (!v.some((t) => now - t < 3600_000)) recs.delete(k)
+  try { await caches.default.put(key, new Response(JSON.stringify(list), { headers: { 'content-type': 'application/json', 'cache-control': 'max-age=3600' } })) } catch { /* memory only */ }
+  return false
+}
+
 async function getJson(urls, headers = {}) {
   for (const u of urls) {
     try {
@@ -107,6 +127,24 @@ export async function nearTagged(o, env) {
     return j?.quoteResponse?.quoteRequest?.referral === 'merit' ? 1 : 0
   } catch { return null }
 }
+// Affiliate field of a THORChain swap memo ("=:ASSET:DEST:LIM:AFFILIATE:FEE") is Merit's THORName
+const thorTagged = (x) => String(String(x?.metadata?.swap?.memo || '').split(':')[4] || '').trim().toLowerCase() === 'merit'
+// Open tag: an HMAC the proxy adds when an order is created through Merit (BOB Gateway), so a record can only count
+// an order that was really opened here, not any order id someone found. Same server secret as the tracking codes.
+export async function openTag(env, route, id) {
+  const secret = trackKey(env)
+  if (!secret || !id) return ''
+  const k = await crypto.subtle.importKey('raw', new TextEncoder().encode(`open:${secret}`), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign'])
+  const sig = new Uint8Array(await crypto.subtle.sign('HMAC', k, new TextEncoder().encode(`${route}|${id}`)))
+  return btoa(String.fromCharCode(...sig.slice(0, 18))).replace(/\+/g, '-').replace(/\//g, '_')
+}
+async function openTagOk(env, route, id, tag) {
+  const want = await openTag(env, route, id)
+  if (!want || typeof tag !== 'string' || tag.length !== want.length) return false
+  let d = 0
+  for (let i = 0; i < want.length; i++) d |= want.charCodeAt(i) ^ tag.charCodeAt(i)
+  return d === 0
+}
 export async function verifyDone(o, env, created = 0) {
   const s = o.s || 'thorchain', floor = created ? created - 15 * 60_000 : 0, since = Math.max(Number(o.c) || 0, floor)
   const fresh = (t) => !floor || !t || t >= floor
@@ -135,7 +173,7 @@ export async function verifyDone(o, env, created = 0) {
     // Security: only the record with the requested id counts
     const r = (j?.requests || []).find((x) => String(x.id).toLowerCase() === o.i.toLowerCase())
     if (!r || !fresh(ts(r.createdAt))) return null
-    if (r.referrer && r.referrer !== 'meritswap.com') return null
+    if (r.referrer !== 'meritswap.com') return null
     return r.status === 'success' ? { ok: true, usd: relayUsd(r), ref: `relay:${r.id || o.i}`, tx: txs(rtx(r.data?.inTxs?.[0]), rtx(r.data?.outTxs?.[0])), at: ts(r.updatedAt) } : null
   }
   if (s === 'relay') {
@@ -145,6 +183,8 @@ export async function verifyDone(o, env, created = 0) {
     // Security: if Relay ignores the filter, someone else's swap must not count as this swap
     const r = (j?.requests || []).find((x) => !x.depositAddress || String(x.depositAddress).toLowerCase() === String(o.a).toLowerCase())
     if (!fresh(ts(r?.createdAt))) return null
+    // Merit's Relay quotes carry the referrer "meritswap.com": another app's request with a reused address doesn't count
+    if (r?.referrer !== 'meritswap.com') return null
     return r?.status === 'success' ? { ok: true, usd: relayUsd(r), ref: `relay:${r.id || o.a}`, tx: txs(rtx(r.data?.inTxs?.[0]), rtx(r.data?.outTxs?.[0])), at: ts(r.updatedAt) } : null
   }
   if (s === 'thorchain' || s === 'maya') {
@@ -153,7 +193,10 @@ export async function verifyDone(o, env, created = 0) {
     // The swap must be this record's own deposit: same asset and the same amount (wallet-free deposits carry a unique
     // reference in the last digits), not just any swap that paid the recipient address
     const want = Math.round(Number(o.n) * 1e8)
+    // THORChain: the swap's memo must also name Merit's THORName as affiliate, so a swap someone else made to the same
+    // address for the same amount can't be claimed as Merit's (swaps whose memo had no room for the tag aren't counted)
     const a = want > 0 && (j?.actions || []).find((x) => x.status === 'success' && Number(x.date) / 1e6 >= since - 60_000 &&
+      (s !== 'thorchain' || thorTagged(x)) &&
       x.in?.some((i) => i.coins?.some((c) => c.asset === o.f.id && Math.abs(Number(c.amount) - want) <= Math.max(2, want * 0.0005))))
     if (!a) return null
     const usd = Number(a.metadata?.swap?.inPriceUSD) * Number(a.in?.[0]?.coins?.[0]?.amount || 0) / 1e8
@@ -171,6 +214,7 @@ export async function verifyDone(o, env, created = 0) {
     return j?.displayStatus === 'SWAP_COMPLETED' ? { ok: true, usd: Number(j.inAmountUsd) || 0, ref: `houdini:${o.i}`, tx: txs(j.inTxHash || j.depositTxHash, j.outTxHash || j.payoutTxHash) } : null
   }
   if (s === 'bob' && o.i) {
+    if (!(await openTagOk(env, 'bob', o.i, o.x))) return null
     const k = (env.BOB_API_KEY || '').trim()
     const j = await getJson([`https://gateway-api-mainnet.gobob.xyz/v4/get-order/${encodeURIComponent(o.i)}`], { 'user-agent': 'meritswap.com (+https://meritswap.com)', ...(k ? { authorization: `Bearer ${k}` } : {}) })
     const got = (j?.status?.success?.received_tokens || j?.status?.success?.receivedTokens || [])[0]

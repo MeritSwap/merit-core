@@ -1,5 +1,5 @@
 // POST /api/t  { track }  →  { id }   Creates a short tracking link: meritswap.com/tx/<id>
-import { parseTrack, idFor, keyedId, swapKey, jres, limited, TTL, swapMeta, sweepPending } from '../../_shared/short.js'
+import { parseTrack, idFor, keyedId, swapKey, jres, limited, recordLimited, TTL, swapMeta, sweepPending } from '../../_shared/short.js'
 import { cleanSnap, independentQuotes, createReceipt, maybeClose } from '../../_shared/proof.js'
 
 // Receipt (provable best price): when a swap is first recorded, the routes the browser saw + the server's independent quotes
@@ -33,6 +33,8 @@ export async function onRequestPost({ request, env, waitUntil }) {
   // If the same swap is recorded again, nothing is written (protects the KV write quota)
   const existing = await env.ERRLOG.get(key, 'json')
   if (existing) return same(existing) ? reply(id, existing) : jres(409, { message: 'Conflict' })
+  // Only new records count against the hourly limit: looking up an existing swap stays free
+  if (await recordLimited(request)) return jres(429, { message: 'Too many new swaps from this connection. Please try again later.' })
   const created = Date.now()
   const r = await receiptFor(env, body, o)
   await env.ERRLOG.put(key, JSON.stringify({ track: body.track, created, ...(r ? { proof: r.id } : {}) }), { expirationTtl: TTL, metadata: swapMeta(o, { created }) })

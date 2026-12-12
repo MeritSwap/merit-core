@@ -2,9 +2,10 @@
 // transactions that prove it, so anyone (DefiLlama included) can check each one on a block explorer.
 //
 // Listed: swaps the route itself confirmed as completed (the same records as /api/volume) that have an input
-// transaction id. Left out: Private swaps (Houdini) — publishing their transactions would link the deposit to the
-// payout, which is what private mode exists to prevent — duplicates of the same on-chain swap, and swaps whose route
-// reported no transaction id. No addresses, tracking ids or IPs are returned; the transactions themselves are public
+// transaction id and that the route ties to Merit. Left out: Private swaps (Houdini) — publishing their transactions
+// would link the deposit to the payout, which is what private mode exists to prevent — duplicates of the same
+// on-chain swap, swaps whose route reported no transaction id, NEAR Intents swaps without Merit's referral, and Maya
+// swaps (Maya carries no Merit tag, so nothing shows a third party they were made through Merit). No addresses, tracking ids or IPs are returned; the transactions themselves are public
 // on their blockchains.
 //
 // Each swap is dated by when Merit confirmed it, valued at the USD amount the route reported, and attributed to the
@@ -19,6 +20,7 @@ const RETAIN_DAYS = 80
 const READS = 8 // older records looked up per request: a read, up to two calls to the route and a write each
 const TRIES = 3 // route look-ups before a record without transaction ids is left out for good
 const PRIVATE = new Set(['houdini'])
+const listed = (m) => !PRIVATE.has(m.s) && m.s !== 'maya' && !(m.s === 'near' && m.rf !== 1)
 const cents = (n) => Math.round(n * 100) / 100
 const json = (o, status = 200, max = 0) => new Response(JSON.stringify(o), { status, headers: { 'content-type': 'application/json', 'access-control-allow-origin': '*', 'cache-control': max ? `public, max-age=${max}` : 'no-store' } })
 
@@ -50,7 +52,7 @@ export async function onRequestGet({ request, env, waitUntil }) {
   if (!Number.isFinite(start) || start > Date.now()) return json({ message: 'Date is in the future.' }, 400)
   if (!env.ERRLOG) return json({ message: 'Swap records are not available right now.' }, 503)
   const ended = end <= Date.now(), ttl = ended ? 86400 : 600
-  const key = new Request(`${url.origin}/__cache/ledger-v3-${date}`)
+  const key = new Request(`${url.origin}/__cache/ledger-v4-${date}`)
   const hit = await caches.default.match(key)
   if (hit) return json(await hit.json(), 200, ttl)
 
@@ -74,7 +76,7 @@ export async function onRequestGet({ request, env, waitUntil }) {
   const swaps = [], older = []
   for (const k of keys) {
     const m = k.metadata
-    if (!m || !m.done || m.dup || m.done < start || m.done >= end || PRIVATE.has(m.s)) continue
+    if (!m || !m.done || m.dup || m.done < start || m.done >= end || !listed(m)) continue
     if (m.xi) swaps.push(swap(m))
     else if (m.xi == null || (m.xr || 0) < TRIES) older.push(k)
   }

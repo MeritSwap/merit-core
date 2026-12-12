@@ -14,7 +14,10 @@ const read = async (url, opts) => {
 };
 const notFound = (s) => s === 404 || s === 410;
 
-// true: the route confirms this deposit address pays this recipient.
+// The refund address matters as much as the recipient: a link could pay the user's own address and still send a
+// failed swap's refund to someone else. Where the route can carry a refund address, it must match the one the
+// link shows, and a link that leaves it out doesn't count as confirmed.
+// true: the route confirms this deposit address pays this recipient (and refunds to this refund address).
 // false: the route doesn't know this deposit, or it pays someone else (the link is fake or was changed).
 // null: this route can't be asked here, or didn't answer. The caller treats null as "not confirmed".
 export async function verifyLink(ch) {
@@ -32,6 +35,14 @@ export async function verifyLink(ch) {
   } catch { return null; }
 }
 
+// A route that may or may not report the refund address: a different one is fake; none reported while the link or
+// the route names one can't be confirmed from here (null)
+function refundOk(got, want) {
+  if (!got && !want) return true;
+  if (!got) return null;
+  return !!want && sameAddr(got, want);
+}
+
 async function nearDeposit(ch) {
   const qs = new URLSearchParams({ depositAddress: ch.address });
   if (ch.memo) qs.set("depositMemo", ch.memo);
@@ -40,7 +51,7 @@ async function nearDeposit(ch) {
   const qr = j?.quoteResponse?.quoteRequest, dep = j?.quoteResponse?.quote?.depositAddress;
   if (!ok || !qr || !dep || !qr.recipient) return null;
   if (!sameAddr(dep, ch.address) || qr.recipient !== ch.dest) return false;
-  if (ch.refundAddr && qr.refundTo !== ch.refundAddr) return false;
+  if (!ch.refundAddr || qr.refundTo !== ch.refundAddr) return false;
   const list = await nearTokens().catch(() => null);
   if (list) {
     const fa = nearMatch(list, ch.from), ta = nearMatch(list, ch.to);
@@ -54,8 +65,8 @@ async function nearOrder(ch) {
   const { status, ok, j } = await read(`${CONFIG.NEAR_API}/v0/orders/${ch.id}`);
   if (notFound(status)) return false;
   const a = j?.data?.attributes;
-  if (!ok || !a?.depositAddress || !a?.recipient) return null;
-  return sameAddr(a.depositAddress, ch.address) && a.recipient === ch.dest;
+  if (!ok || !a?.depositAddress || !a?.recipient || !a?.refundTo) return null;
+  return sameAddr(a.depositAddress, ch.address) && a.recipient === ch.dest && !!ch.refundAddr && a.refundTo === ch.refundAddr;
 }
 
 async function houdiniOrder(ch) {
@@ -63,7 +74,8 @@ async function houdiniOrder(ch) {
   const { status, ok, j } = await read(`/api/houdini/v2/orders/${ch.id}`);
   if (notFound(status)) return false;
   if (!ok || !j?.depositAddress || !j?.receiverAddress) return null;
-  return sameAddr(j.depositAddress, ch.address) && sameAddr(j.receiverAddress, ch.dest);
+  if (!sameAddr(j.depositAddress, ch.address) || !sameAddr(j.receiverAddress, ch.dest)) return false;
+  return refundOk(j.refundAddress, ch.refundAddr);
 }
 
 async function layerswapSwap(ch) {
@@ -75,7 +87,8 @@ async function layerswapSwap(ch) {
   if (!sameAddr(sw.destination_address, ch.dest)) return false;
   const acts = Array.isArray(j.data.deposit_actions) ? j.data.deposit_actions : [];
   if (!acts.some((a) => a?.to_address)) return null;
-  return acts.some((a) => sameAddr(a?.to_address, ch.address));
+  if (!acts.some((a) => sameAddr(a?.to_address, ch.address))) return false;
+  return refundOk(sw.refund_address, ch.refundAddr);
 }
 
 async function chainflipChannel(ch) {
@@ -85,7 +98,10 @@ async function chainflipChannel(ch) {
   if (st === false) return false;
   const dc = st?.depositChannel;
   if (!dc?.depositAddress || !st.destAddress) return null;
-  return sameAddr(dc.depositAddress, ch.address) && sameAddr(st.destAddress, ch.dest);
+  if (!sameAddr(dc.depositAddress, ch.address) || !sameAddr(st.destAddress, ch.dest)) return false;
+  const fok = st.fillOrKillParams || dc.fillOrKillParams;
+  if (!fok?.refundAddress) return null;
+  return !!ch.refundAddr && sameAddr(fok.refundAddress, ch.refundAddr);
 }
 
 // THORChain wallet-free: the reference saved in the link is looked up again. The registered memo must pay the

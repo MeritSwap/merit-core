@@ -13,7 +13,8 @@ function kv(records = [], { complete = true } = {}) {
   }
 }
 const H = (c) => c.repeat(64)
-const rec = (done, usd, fc, s = 'near', extra = {}) => ({ name: 't:' + Math.random(), metadata: { done, usd, fc, tc: 'BTC', f: 'ETH', t: 'BTC', s, d: 'bc1qsecretaddress', xi: H('a'), xo: H('b'), ...extra } })
+// NEAR records carry rf: 1 (Merit's referral confirmed) unless a test says otherwise
+const rec = (done, usd, fc, s = 'near', extra = {}) => ({ name: 't:' + Math.random(), metadata: { done, usd, fc, tc: 'BTC', f: 'ETH', t: 'BTC', s, d: 'bc1qsecretaddress', xi: H('a'), xo: H('b'), ...(s === 'near' ? { rf: 1 } : {}), ...extra } })
 async function call(env, query) {
   const tasks = []
   const res = await onRequestGet({ request: new Request(`https://meritswap.com/api/ledger?${query}`), env, waitUntil: (p) => tasks.push(p) })
@@ -46,6 +47,11 @@ describe('/api/ledger', () => {
     const { body } = await call(env, 'date=2026-12-07')
     expect(body).toMatchObject({ volumeUsd: 10, count: 1 })
     expect(JSON.stringify(body)).not.toContain('bc1qsecretaddress')
+  })
+
+  it('leaves out NEAR swaps without Merit\'s referral and Maya swaps, which nothing ties to Merit', async () => {
+    const env = { ERRLOG: kv([rec(T, 10, 'ETH'), rec(T, 50, 'ETH', 'near', { rf: 0 }), rec(T, 70, 'BTC', 'maya')]) }
+    expect((await call(env, 'date=2026-12-07')).body).toMatchObject({ volumeUsd: 10, count: 1 })
   })
 
   it('links THORChain swaps to the THORChain explorer and names unmapped chains "other"', async () => {
