@@ -1,0 +1,135 @@
+import { sameAddr } from "./address";
+import { CONFIG } from "../config";
+import { qrDataUrl } from "./qr";
+
+// Rift (api.rift.trade): a router that fills each order at the best price it finds across 30+ venues and its own
+// market maker. Every order gets a deposit address, both into and out of Bitcoin, so no wallet is needed. Requests go
+// through the /api/rift proxy (Merit's key, RIFT_API_KEY, is added there; it also attributes the order to Merit).
+// Rift doesn't lock the rate: the order fills at the best price when the deposit arrives, so the payout can differ
+// a little from the quote. If no venue can fill it, the deposit is refunded to the refund address.
+// This file is part of Merit's open-source core (AGPL-3.0, see LICENSE and ADDITIONAL-TERMS.md).
+const API = CONFIG.RIFT_API;
+
+// Merit chain code → Rift chain name, and each chain's native coin in Rift's naming
+const CHAIN = { BTC: "bitcoin", ETH: "ethereum", BSC: "bsc", ARB: "arbitrum", BASE: "base", SOL: "solana", HOOD: "robinhood" };
+const NATIVE = { BTC: "btc", ETH: "eth", BSC: "bnb", ARB: "eth", BASE: "eth", SOL: "sol", HOOD: "eth" };
+// Solana tokens are named by symbol here (Merit keeps mints in lower case, Rift needs the exact case), so only the
+// two stablecoins whose mints are known are used
+const SOL_MINTS = { epjfwdd5aufqssqem2qn1xzybapc8g4weggkzwytdt1v: "usdc", es9vmfrzacermjfrf4h2fyd4kconky11mcce8benwnyb: "usdt" };
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+// A Merit asset in Rift's "<chain>.<asset>" form, or null if Rift isn't used for it
+export function riftAsset(a) {
+  if (!a || a.lt) return null;
+  const c = CHAIN[a.chain];
+  if (!c) return null;
+  if (!a.address) return String(a.symbol || "").toLowerCase() === NATIVE[a.chain] ? `${c}.${NATIVE[a.chain]}` : null;
+  if (a.chain === "SOL") { const s = SOL_MINTS[String(a.address).toLowerCase()]; return s ? `solana.${s}` : null; }
+  return /^0x[0-9a-f]{40}$/i.test(a.address) ? `${c}.${a.address.toLowerCase()}` : null;
+}
+export function riftPair(from, to) {
+  const f = riftAsset(from), t = riftAsset(to);
+  return f && t && f !== t ? { f, t } : null;
+}
+
+async function call(path, body) {
+  const r = await fetch(`${API}/${path}`, body
+    ? { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }
+    : undefined);
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    const msg = typeof j.error === "string" ? j.error : `Rift request failed (${r.status})`;
+    // No venue can fill this pair (or Rift doesn't know the token): shown as "no route", not as an error
+    const unsupported = path === "quote" && r.status >= 400 && r.status < 500 && r.status !== 429 && !/minimum|too (small|low)|below/i.test(msg);
+    throw Object.assign(new Error(unsupported ? "No Rift route for this pair" : msg), { status: r.status, unsupported });
+  }
+  return j;
+}
+
+// "1.23456789123" → "123456789" (1e8 units, rounded down; no floats)
+export function to1e8(v) {
+  const m = /^(\d+)(?:\.(\d+))?$/.exec(String(v ?? "").trim());
+  if (!m) return "0";
+  return String(BigInt(m[1]) * 100000000n + BigInt(((m[2] || "") + "00000000").slice(0, 8)));
+}
+
+// Rough delivery time: a Bitcoin deposit waits for its confirmation; payouts to Bitcoin need one block
+const eta = (from, to) => (from.chain === "BTC" ? 1800 : to.chain === "BTC" ? 900 : 180);
+
+// Is this the asset we asked for? Rift echoes "<chain>.<symbol>" (or the token address we sent)
+export function sameRiftAsset(echo, asked, asset) {
+  const e = String(echo || "").toLowerCase(), a = String(asked || "").toLowerCase();
+  if (!e || !a) return false;
+  if (e === a) return true;
+  const [chain] = a.split(".");
+  return e === `${chain}.${String(asset?.symbol || "").toLowerCase()}`;
+}
+
+export async function riftQuote({ from, to, amount }) {
+  const p = riftPair(from, to);
+  if (!p) throw Object.assign(new Error("No Rift route for this pair"), { unsupported: true });
+  const q = await call("quote", { from: p.f, to: p.t, amount_in: String(amount) });
+  const out = to1e8(q.estimated_amount_out);
+  if (!(BigInt(out) > 0n)) throw new Error("Rift returned no price.");
+  // Merit adds no fee: a quote carrying one (only possible if the request was changed on the way) is refused
+  if (q.integrator_fee_bps) throw new Error("Rift returned a quote with a fee Merit didn't ask for.");
+  return {
+    source: "rift",
+    expected_amount_out: out,
+    fees: null, // venue and network costs are included in the rate
+    total_swap_seconds: eta(from, to),
+    amountInUsd: 0,
+    amountOutUsd: 0,
+    venues: (q.route || []).filter((s) => s?.type === "venue").map((s) => s.venue).filter(Boolean).slice(0, 8),
+  };
+}
+
+// Real swap: a fresh quote is turned into an order for the user's addresses, and every part of the order is checked
+export async function riftOpen({ from, to, amount, dest, refundAddr }) {
+  if (!dest || !refundAddr) throw new Error("Recipient and refund addresses are required.");
+  const p = riftPair(from, to);
+  if (!p) throw new Error("No Rift route for this pair");
+  const q = await call("quote", { from: p.f, to: p.t, amount_in: String(amount) });
+  if (!UUID.test(q.id || "")) throw new Error("Rift didn't return a quote. Try again.");
+  if (q.integrator_fee_bps) throw new Error("Security check failed: the quote carries a fee Merit didn't ask for. Nothing was sent.");
+  const o = await call("order", { quote_id: q.id, to_address: dest, refund_address: refundAddr });
+  // Security: is the order for this quote, this recipient, this refund address, these assets and this amount?
+  if (!UUID.test(o.id || "") || o.quote_id !== q.id) throw new Error("Security check failed: the order doesn't match the quote. Nothing was sent.");
+  if (!sameAddr(o.to_address, dest)) throw new Error("Security check failed: the swap's recipient doesn't match yours. Nothing was sent.");
+  if (!o.refund_address || !sameAddr(o.refund_address, refundAddr)) throw new Error("Security check failed: the swap's refund address doesn't match yours. Nothing was sent.");
+  if (!sameRiftAsset(o.from, p.f, from) || !sameRiftAsset(o.to, p.t, to)) throw new Error("Security check failed: the swap's coins don't match. Nothing was sent.");
+  if (o.integrator_fee_bps || o.integrator_fee_recipient) throw new Error("Security check failed: the swap adds a fee Merit didn't ask for. Nothing was sent.");
+  const want = Number(amount), got = Number(o.amount_in);
+  if (!(got > 0) || Math.abs(got - want) > want * 1e-6) throw new Error("Security check failed: the deposit amount doesn't match. Nothing was sent.");
+  if (!o.deposit_address) throw new Error("Rift didn't return a deposit address. Try again.");
+  const qr = await qrDataUrl(o.deposit_address, { margin: 1, width: 240 });
+  const now = Date.now();
+  return {
+    source: "rift",
+    id: o.id,
+    address: o.deposit_address,
+    amount: String(amount),
+    qr,
+    // Rift watches the address for 7 days; for price freshness it's shown to the user for 30 min
+    expiresAt: now + 30 * 60_000,
+    createdAt: now,
+    expectedOut: Number(to1e8(q.estimated_amount_out)) / 1e8,
+    // Merit's server tags the orders it opened, so the swap record can prove the order came from Merit
+    ...(typeof o.merit_open === "string" && /^[A-Za-z0-9_-]{24}$/.test(o.merit_open) ? { openTag: o.merit_open } : {}),
+  };
+}
+
+// Status → { status, type, in, out, outAmount, failed, review }; null while nothing was deposited
+export async function riftStatus(id) {
+  if (!UUID.test(id || "")) return null;
+  const o = await call(`order/${id}`);
+  const base = { in: [{ txID: o.deposit_tx || "" }], explorer: "" };
+  switch (o.status) {
+    case "delivered": return { ...base, status: "success", type: "swap", out: [{ txID: o.payout_tx || "" }], outAmount: Number(o.amount_out) > 0 ? Number(o.amount_out) : undefined };
+    case "refunded": return { ...base, status: "refund", type: "refund", out: [{ txID: o.payout_tx || "" }] };
+    // Halted by Rift's address screening, or a refund that couldn't be sent: Rift's team finishes it by hand
+    case "frozen": return { ...base, status: "pending", type: "swap", out: [{ txID: "" }], failed: true, review: true };
+    case "funded": case "executing": return { ...base, status: "pending", type: "swap", out: [{ txID: "" }] };
+    default: return o.deposit_tx ? { ...base, status: "pending", type: "swap", out: [{ txID: "" }] } : null;
+  }
+}

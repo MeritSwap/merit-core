@@ -69,35 +69,3 @@ describe('proxy open tag', () => {
   })
 })
 
-describe('proxy: Garden (prices only)', () => {
-  const call = async (path, { method = 'GET', search = '', env: e = { ...env, GARDEN_APP_ID: 'app-key' } } = {}) => {
-    const { onRequest } = await import('../functions/api/[[path]].js')
-    globalThis.caches = { default: { match: async () => undefined, put: async () => {} } }
-    const seen = []
-    vi.stubGlobal('fetch', vi.fn(async (u, init) => { seen.push({ u, init }); return new Response('{"status":"Ok","result":[]}', { status: 200, headers: { 'content-type': 'application/json' } }) }))
-    const request = new Request(`https://meritswap.com/api/garden/${path}${search}`, { method, headers: { 'cf-connecting-ip': '198.51.100.9' }, body: method === 'POST' ? '{}' : undefined })
-    const res = await onRequest({ request, env: e, params: { path: ['garden', ...path.split('/')] }, waitUntil: () => {} })
-    return { res, seen }
-  }
-  it('forwards a quote with Merit\'s key in the header, never in the URL', async () => {
-    const { res, seen } = await call('v2/quote', { search: '?from=bitcoin:btc&to=solana:sol&from_amount=100000' })
-    expect(res.status).toBe(200)
-    expect(seen[0].u).toBe('https://api.garden.finance/v2/quote?from=bitcoin:btc&to=solana:sol&from_amount=100000')
-    expect(seen[0].init.headers['garden-app-id']).toBe('app-key')
-  })
-  it('refuses opening orders, other paths and non-GET methods', async () => {
-    expect((await call('v2/orders')).res.status).toBe(404)
-    expect((await call('v2/orders', { method: 'POST' })).res.status).toBe(405)
-    expect((await call('v2/apps/earnings')).res.status).toBe(404)
-  })
-  it('refuses an affiliate fee added from outside', async () => {
-    const { res, seen } = await call('v2/quote', { search: '?from=bitcoin:btc&to=solana:sol&from_amount=100000&affiliate_fee=50' })
-    expect(res.status).toBe(403)
-    expect(seen.length).toBe(0)
-  })
-  it('answers 503 without calling Garden when no key is set', async () => {
-    const { res, seen } = await call('v2/quote', { search: '?from=bitcoin:btc&to=solana:sol&from_amount=100000', env: { ...env } })
-    expect(res.status).toBe(503)
-    expect(seen.length).toBe(0)
-  })
-})

@@ -30,6 +30,9 @@ const UPSTREAM = {
   bob: ['https://gateway-api-mainnet.gobob.xyz/'],
   // Layerswap (bridge with deposit addresses): key LAYERSWAP_API_KEY, added in the X-LS-APIKEY header
   layerswap: ['https://api.layerswap.io/'],
+  // Rift (router with deposit addresses, into and out of Bitcoin): key RIFT_API_KEY, added in the x-api-key header.
+  // The key also attributes the order to Merit.
+  rift: ['https://api.rift.trade/'],
   // Aurora Intents reusable deposit addresses (NEAR Intents): key AURORA_INTENTS_KEY, Aurora wants it inside the path
   aurora: ['https://intents-api.aurora.dev/'],
   // DexScreener (Any token page): token liquidity, volume and age. Keyless, public API.
@@ -37,8 +40,6 @@ const UPSTREAM = {
   // GeckoTerminal (Any token page): trending tokens on a chain, pools by volume, token security info.
   // If COINGECKO_DEMO_KEY is set, CoinGecko's onchain endpoint (per-key quota); otherwise the public GeckoTerminal.
   gt: ['https://api.geckoterminal.com/api/v2/'],
-  // Garden (native BTC atomic swaps): key GARDEN_APP_ID, sent in the garden-app-id header. Prices only for now.
-  garden: ['https://api.garden.finance/'],
 }
 
 // GET responses that are the same for everyone are cached briefly at the edge: faster, and it protects the quota.
@@ -64,7 +65,6 @@ const CACHE = [
   ['dex', /^tokens\/v1\//, 60],
   ['gt', /^networks\/[a-z0-9_-]+\/(trending_pools|pools)$/, 300],
   ['gt', /^networks\/[a-z0-9_-]+\/tokens\/0x[0-9a-f]{40}\/info$/, 1800],
-  ['garden', /^v2\/(assets|policy)$/, 600],
 ]
 
 // For services with a key, only the endpoints a swap needs are allowed, so the proxy can't be used for anything else
@@ -82,12 +82,12 @@ const ALLOWED = {
   bob: [/^v4\/get-routes$/, /^v4\/get-quote$/, /^v4\/create-order$/, /^v4\/get-order\/[A-Za-z0-9_-]{6,100}$/],
   // The swap list (GET api/v2/swaps: swaps of ALL users under our key) is never opened; a single swap by UUID only
   layerswap: [/^api\/v2\/(networks|destinations|limits|quote)$/, /^api\/v2\/swaps$/, /^api\/v2\/swaps\/by_transaction_hash\/[A-Za-z0-9]{40,100}$/, /^api\/v2\/swaps\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i],
+  // Pricing, opening an order and one order by id. The order list (GET order) is never opened.
+  rift: [/^quote$/, /^order$/, /^order\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i],
   relay: [/^chains$/, /^currencies\/v2$/, /^quote\/v2$/, /^requests\/v3$/, /^intents\/status\/v3$/],
   // enabled: whether a key is set (not forwarded upstream). Creating an address is POST only, status is GET only.
   aurora: [/^enabled$/, /^persistent-deposit-address$/, /^persistent-deposit-address-data$/, /^persistent-deposit-status$/],
   gt: [/^networks\/[a-z0-9_-]{2,24}\/(trending_pools|pools)$/, /^networks\/[a-z0-9_-]{2,24}\/tokens\/0x[0-9a-f]{40}\/info$/],
-  // Read-only: asset list, route policy and price quotes. Orders are not opened through Merit yet.
-  garden: [/^v2\/(assets|policy|quote)$/],
   dex: [/^latest\/dex\/search$/, /^tokens\/v1\/[a-z0-9-]{2,24}\/0x[0-9a-fA-F]{40}(,0x[0-9a-fA-F]{40}){0,29}$/],
 }
 
@@ -132,6 +132,7 @@ function isOpen(service, path, body) {
   if (service === 'houdini') return path === 'v2/exchanges'
   if (service === 'bob') return path === 'v4/create-order'
   if (service === 'layerswap') return path === 'api/v2/swaps'
+  if (service === 'rift') return path === 'order'
   if (service === 'memoless') return path === 'register'
   if (service === 'aurora') return path === 'persistent-deposit-address'
   if (service === '1click') {
@@ -167,9 +168,8 @@ const json = (status, message) => new Response(JSON.stringify({ message }), { st
 const hasFee = (list) => Array.isArray(list) ? list.length > 0 : list != null
 export function outsideFeeProblem(service, path, method, body, search) {
   if (service === 'bob' && path === 'v4/get-quote' && new URLSearchParams(search).has('affiliates')) return 'fees'
-  if (service === 'garden' && /affiliate/i.test(search || '')) return 'fees'
   if (method !== 'POST' || !body) return ''
-  if (!['1click', 'relay', 'bob'].includes(service)) return ''
+  if (!['1click', 'relay', 'bob', 'rift'].includes(service)) return ''
   let j
   try { j = JSON.parse(new TextDecoder().decode(body)) } catch { return 'body' }
   if (!j || typeof j !== 'object') return 'body'
@@ -178,6 +178,8 @@ export function outsideFeeProblem(service, path, method, body, search) {
     if (path === 'v0/orders') { const a = j.data?.attributes || {}; return hasFee(a.appFees) || (a.referral != null && a.referral !== 'merit') ? 'fees' : '' }
     return ''
   }
+  // Rift: no integrator fee and no other integrator name (the key already names Merit)
+  if (service === 'rift') return j.integrator_fee_bps != null || j.integrator_fee_recipient != null || j.integrator_id != null ? 'fees' : ''
   if (service === 'relay') return hasFee(j.appFees) ? 'fees' : j.referrer != null && j.referrer !== 'meritswap.com' ? 'referral' : ''
   if (service === 'bob' && path === 'v4/create-order') {
     const list = j.onramp?.affiliates
@@ -190,7 +192,7 @@ export function outsideFeeProblem(service, path, method, body, search) {
 
 // Simple request limit (per IP, per minute). Each Cloudflare server keeps its own counter; the goal is to make
 // abuse (burning through our keys' quota) harder, never to get in the way of a normal user.
-const LIMITS = { '1click': 120, relay: 120, dex: 120, gt: 60, houdini: 30, bob: 120, layerswap: 120, aurora: 60, garden: 120, default: 600 }
+const LIMITS = { '1click': 120, relay: 120, dex: 120, gt: 60, houdini: 30, bob: 120, layerswap: 120, rift: 120, aurora: 60, default: 600 }
 const hits = new Map()
 function limited(ip, service) {
   const max = LIMITS[service] || LIMITS.default
@@ -211,7 +213,7 @@ export async function onRequest({ request, env, params, waitUntil }) {
   const internal = isInternal(request)
   if (!internal && limited(request.headers.get('cf-connecting-ip') || 'unknown', service)) return json(429, 'Too many requests. Please wait a minute and try again.')
   if (!['GET', 'POST'].includes(request.method)) return json(405, 'Method not allowed')
-  if ((service === 'dex' || service === 'gt' || service === 'garden') && request.method !== 'GET') return json(405, 'Method not allowed')
+  if ((service === 'dex' || service === 'gt') && request.method !== 'GET') return json(405, 'Method not allowed')
   const path = rest.join('/')
   if (ALLOWED[service] && !ALLOWED[service].some((r) => r.test(path))) return json(404, 'Not found')
   if (service === 'bob' && bobBlocked(request.cf)) return json(451, 'BOB Gateway is not available in your region.')
@@ -220,6 +222,8 @@ export async function onRequest({ request, env, params, waitUntil }) {
   if (service === '1click' && /\/cancel$/.test(path) && request.method !== 'POST') return json(404, 'Not found')
   if (service === 'layerswap' && path === 'api/v2/swaps' && request.method !== 'POST') return json(404, 'Not found')
   if (service === 'layerswap' && /^api\/v2\/swaps\/./.test(path) && request.method !== 'GET') return json(404, 'Not found')
+  if (service === 'rift' && (path === 'quote' || path === 'order') && request.method !== 'POST') return json(404, 'Not found')
+  if (service === 'rift' && /^order\/./.test(path) && request.method !== 'GET') return json(404, 'Not found')
   // Aurora: the key is appended to the end of the path (api/<endpoint>/<key>); the browser never sees it
   let upPath = path
   const url0 = new URL(request.url)
@@ -250,15 +254,15 @@ export async function onRequest({ request, env, params, waitUntil }) {
     if (k) { headers['x-cg-demo-api-key'] = k; gtBases = ['https://api.coingecko.com/api/v3/onchain/', ...bases] }
   }
   if (service === 'relay' && (env.RELAY_API_KEY || '').trim()) headers['x-api-key'] = env.RELAY_API_KEY.trim()
-  if (service === 'garden') {
-    const k = (env.GARDEN_APP_ID || '').trim()
-    if (!k) return json(503, 'Garden is not configured.')
-    headers['garden-app-id'] = k
-  }
   if (service === 'bob') {
     headers['user-agent'] = 'meritswap.com (+https://meritswap.com)'
     const k = (env.BOB_API_KEY || '').trim()
     if (k) headers.authorization = `Bearer ${k}`
+  }
+  if (service === 'rift') {
+    const k = (env.RIFT_API_KEY || '').trim()
+    if (!k) return json(503, 'Rift is not configured.')
+    headers['x-api-key'] = k
   }
   if (service === 'layerswap') {
     const k = (env.LAYERSWAP_API_KEY || '').trim()
@@ -335,6 +339,12 @@ export async function onRequest({ request, env, params, waitUntil }) {
     const j = await r.json().catch(() => null)
     const id = j?.onramp?.order_id || j?.onramp?.orderId
     if (j && id) j.merit_open = await openTag(env, 'bob', String(id))
+    return new Response(JSON.stringify(j), { status: r.status, headers: out })
+  }
+  // A newly created Rift order: add the open tag, so the swap record can prove the order was opened through Merit
+  if (service === 'rift' && path === 'order' && request.method === 'POST' && r.ok) {
+    const j = await r.json().catch(() => null)
+    if (j?.id) j.merit_open = await openTag(env, 'rift', String(j.id))
     return new Response(JSON.stringify(j), { status: r.status, headers: out })
   }
   const res = new Response(r.body, { status: r.status, headers: out })

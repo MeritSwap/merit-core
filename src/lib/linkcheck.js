@@ -28,6 +28,7 @@ export async function verifyLink(ch) {
     if (src === "near") return await nearDeposit(ch);
     if (src === "houdini") return await houdiniOrder(ch);
     if (src === "layerswap") return await layerswapSwap(ch);
+    if (src === "rift") return await riftOrder(ch);
     if (src === "chainflip") return await chainflipChannel(ch);
     if (src === "thorchain") return await thorReference(ch);
     // Relay and BOB Gateway don't show a request's recipient before it is paid
@@ -89,6 +90,15 @@ async function layerswapSwap(ch) {
   if (!acts.some((a) => a?.to_address)) return null;
   if (!acts.some((a) => sameAddr(a?.to_address, ch.address))) return false;
   return refundOk(sw.refund_address, ch.refundAddr);
+}
+
+async function riftOrder(ch) {
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(ch.id || "")) return false;
+  const { status, ok, j } = await read(`${CONFIG.RIFT_API}/order/${ch.id}`);
+  if (notFound(status)) return false;
+  if (!ok || !j?.deposit_address || !j?.to_address) return null;
+  if (!sameAddr(j.deposit_address, ch.address) || !sameAddr(j.to_address, ch.dest)) return false;
+  return refundOk(j.refund_address, ch.refundAddr);
 }
 
 async function chainflipChannel(ch) {

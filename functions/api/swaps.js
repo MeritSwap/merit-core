@@ -71,7 +71,7 @@ async function build(request, env, url) {
   const ago = (t) => { if (!t) return '—'; const s = Math.max(0, (now - t) / 1000); return s < 60 ? 'just now' : s < 3600 ? `${Math.floor(s / 60)} min ago` : s < 86400 ? `${Math.floor(s / 3600)} h ${Math.floor((s % 3600) / 60)} min ago` : `${Math.floor(s / 86400)} d ago` }
   const took = (ms) => { const m = Math.max(0, Math.round(ms / 60000)); return m < 1 ? '<1 min' : m < 90 ? `${m} min` : `${(m / 60).toFixed(1)} h` }
   const short = (a) => (a && a.length > 16 ? `${a.slice(0, 8)}…${a.slice(-6)}` : a || '')
-  const NAMES = { thorchain: 'THORChain', near: 'NEAR Intents', relay: 'Relay', maya: 'Maya', chainflip: 'Chainflip', houdini: 'Houdini (Private)', bob: 'BOB Gateway', layerswap: 'Layerswap' }
+  const NAMES = { thorchain: 'THORChain', near: 'NEAR Intents', relay: 'Relay', maya: 'Maya', chainflip: 'Chainflip', houdini: 'Houdini (Private)', bob: 'BOB Gateway', layerswap: 'Layerswap', rift: 'Rift' }
   const STATE = { done: ['Completed', 'ok'], open: ['Waiting / not paid', 'wait'], expired: ['Expired, not paid', 'off'], sent: ['Sent from wallet', 'wait'], dup: ['Duplicate, not counted', 'off'] }
   const day = list.filter((r) => now - (r.created || 0) < 86400e3)
   const dayDone = day.filter((r) => r.state === 'done')

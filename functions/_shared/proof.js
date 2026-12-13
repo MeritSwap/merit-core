@@ -113,7 +113,7 @@ export async function independentQuotes({ from, to, amount }, env) {
 }
 
 // ---------- Receipt ----------
-const SOURCES = new Set(['thorchain', 'maya', 'near', 'chainflip', 'relay', 'bob', 'layerswap', 'houdini', 'split'])
+const SOURCES = new Set(['thorchain', 'maya', 'near', 'chainflip', 'relay', 'bob', 'layerswap', 'rift', 'houdini', 'split'])
 const ASSET = /^[A-Z0-9]{2,6}\.[A-Z0-9._-]{1,90}$/
 const NUM = /^\d{1,14}(\.\d{1,18})?$/
 

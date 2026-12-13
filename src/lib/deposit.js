@@ -1,5 +1,5 @@
 // Opening a swap on a route that gives the user a deposit address: THORChain (wallet-free), NEAR Intents, Relay,
-// BOB Gateway, Layerswap and Chainflip. Shared by the site (open.js) and the public API (engine.js), so both run
+// BOB Gateway, Layerswap, Rift and Chainflip. Shared by the site (open.js) and the public API (engine.js), so both run
 // exactly the same checks. Chainflip's SDK is large, so its functions are passed in by the caller that needs them.
 // This file is part of Merit's open-source core (AGPL-3.0, see LICENSE and ADDITIONAL-TERMS.md).
 import { isMemolessHalted, fetchQuote, createDepositChannel, withLimit, thornameActive } from "./thor";
@@ -8,6 +8,7 @@ import { nearOpen } from "./near";
 import { relayOpen } from "./relay";
 import { bobOpen } from "./bob";
 import { layerswapOpen } from "./layerswap";
+import { riftOpen } from "./rift";
 import { saneDeposit, sameAmount, memoHasDest, memoAssetOk, memoLimit, notWorse, minOutNotWorse } from "./guard";
 
 // The memo registered with THORChain's wallet-free service is the one that really runs: it must pay the user,
@@ -57,6 +58,8 @@ export async function openDeposit({ src, amt, q, from, to, dest, refundAddr, sli
     const ch = minOutNotWorse(exact(await layerswapOpen({ from, to, amount: amt, dest, refundAddr, slippageBps: slippage })), q, slippage);
     return { ...ch, ...base, quote: q };
   }
+  // Rift: the order is opened from a fresh quote; that quote must not be below the minimum the user confirmed
+  if (src === "rift") return { ...notWorse(exact(await riftOpen({ from, to, amount: amt, dest, refundAddr })), q, slippage), ...base, quote: q };
   if (src === "chainflip") {
     if (!cf) throw new Error("This route isn't available here.");
     const { cfQuote, cfOpenChannel } = cf;

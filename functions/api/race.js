@@ -1,7 +1,7 @@
 // "Route race": when users ask for a price, which route gave the best one? No personal data: only the route name and the day.
 // POST /api/race {best:"near", n:4}  → counted (at most 20 per IP per minute; summed in memory per server and written to KV at most every 10 min)
 // GET  /api/race                     → totals of the last 7 days (cached)
-const SOURCES = new Set(['thorchain', 'maya', 'near', 'chainflip', 'relay', 'bob', 'layerswap'])
+const SOURCES = new Set(['thorchain', 'maya', 'near', 'chainflip', 'relay', 'bob', 'layerswap', 'rift'])
 const buf = new Map() // day → {source: count}
 let lastFlush = 0
 const hits = new Map()

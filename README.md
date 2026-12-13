@@ -6,7 +6,7 @@ The open-source core of [Merit](https://meritswap.com): the code that decides **
 when you swap on meritswap.com.
 
 Merit compares cross-chain swap routes (THORChain, Maya, NEAR Intents, Chainflip, Relay, BOB Gateway,
-Layerswap, Houdini), shows them side by side and opens the swap through the route you pick. Merit adds
+Layerswap, Rift, Houdini), shows them side by side and opens the swap through the route you pick. Merit adds
 0% on top, needs no account and never holds funds: you send to the route's own deposit address or sign
 in your own wallet.
 
@@ -21,7 +21,7 @@ obtained, which checks they must pass before you see them, and what the server d
 | `src/lib/open.js` | Opens a swap on each route after you confirm, and runs the rules on every path. |
 | `src/lib/verify.js` | Checks THORChain and Maya vault addresses against two independent node operators. |
 | `src/lib/address.js` | Address format validation per chain. |
-| `src/lib/thor.js`, `maya.js`, `near.js`, `relay.js`, `chainflip.js`, `bob.js`, `layerswap.js`, `houdini.js`, `limit.js` | One client per route: quotes, deposit channels, status. |
+| `src/lib/thor.js`, `maya.js`, `near.js`, `relay.js`, `chainflip.js`, `bob.js`, `layerswap.js`, `rift.js`, `houdini.js`, `limit.js` | One client per route: quotes, deposit channels, status. |
 | `src/config.js` | Fees and affiliate settings. `AFFILIATE_BPS: 0` is the "0% added" promise. |
 | `functions/` | Server (Cloudflare Pages Functions): API proxy with per-route allowlists and rate limits, emergency pause, tracking links, execution receipts. |
 | `api/` | The same proxy for Vercel and local development. |
@@ -44,7 +44,7 @@ leaves out a field the check needs, that counts as a failure, not a pass.
    exactly the recipient address you typed. Your address appearing elsewhere in the memo (for example
    as an affiliate) does not count (`guard.js → memoHasDest`). For every other route, the recipient,
    refund address and assets the route echoes back must match what was requested (`near.js`,
-   `relay.js`, `chainflip.js`, `layerswap.js`, `bob.js`, `houdini.js`, `limit.js`).
+   `relay.js`, `chainflip.js`, `layerswap.js`, `rift.js`, `bob.js`, `houdini.js`, `limit.js`).
 4. **The vault is the real vault.** THORChain deposit addresses and routers must appear as active
    vaults at two different node operators, and the two answers must come from two different hosts
    (`verify.js`; the second one is fetched through Merit's server, which reports the upstream host).

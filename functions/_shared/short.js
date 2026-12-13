@@ -22,7 +22,7 @@ export function parseTrack(str) {
     const o = JSON.parse(new TextDecoder().decode(Uint8Array.from(bin, (c) => c.charCodeAt(0))))
     const okStr = (v, n) => typeof v === 'string' && v.length > 0 && v.length <= n
     if (o.v !== 1 || !okStr(o.a, 200) || !okStr(o.d, 200) || !o.f?.id || !o.t?.id) return null
-    if (!['thorchain', 'near', 'relay', 'maya', 'chainflip', 'houdini', 'bob', 'layerswap'].includes(o.s || 'thorchain')) return null
+    if (!['thorchain', 'near', 'relay', 'maya', 'chainflip', 'houdini', 'bob', 'layerswap', 'rift'].includes(o.s || 'thorchain')) return null
     return o
   } catch { return null }
 }
@@ -229,7 +229,36 @@ export async function verifyDone(o, env, created = 0) {
     const inp = (sw.transactions || []).find((t) => t.type === 'input'), out = (sw.transactions || []).find((t) => t.type === 'output')
     return { ok: true, usd: Number(inp?.amount_in_usd) || 0, ref: `layerswap:${o.i}`, tx: txs(inp?.transaction_hash, out?.transaction_hash), at: ts(out?.timestamp) }
   }
+  if (s === 'rift' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(o.i || '')) {
+    if (!(await openTagOk(env, 'rift', o.i, o.x))) return null
+    const k = (env.RIFT_API_KEY || '').trim()
+    if (!k) return null
+    const j = await getJson([`https://api.rift.trade/order/${o.i}`], { 'x-api-key': k })
+    // Security: Rift's own record of this order, paid into this record's deposit address
+    if (j?.id !== o.i || j.status !== 'delivered' || String(j.deposit_address || '').toLowerCase() !== String(o.a || '').toLowerCase()) return null
+    return { ok: true, usd: await riftUsd(j, k), ref: `rift:${o.i}`, tx: txs(j.deposit_tx, j.payout_tx) }
+  }
   return null // chainflip: not counted if it can't be verified
+}
+
+// USD value of a delivered Rift order (Rift doesn't report one). Read from Rift's own record, never from the tracking
+// data: a stablecoin side gives it directly; otherwise Rift prices the deposit amount into USDC on Ethereum.
+const STABLE = /\.(usdc|usdt|dai|usdg|usdc\.e)$/
+async function riftUsd(j, key) {
+  const from = String(j.from || '').toLowerCase(), to = String(j.to || '').toLowerCase()
+  const inAmt = Number(j.amount_in), outAmt = Number(j.amount_out)
+  if (STABLE.test(from) && inAmt > 0) return inAmt
+  if (STABLE.test(to) && outAmt > 0) return outAmt
+  if (!from || !(inAmt > 0)) return 0
+  try {
+    const r = await fetch('https://api.rift.trade/quote', {
+      method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json', 'x-api-key': key },
+      body: JSON.stringify({ from, to: 'ethereum.usdc', amount_in: String(j.amount_in), quote_mode: 'fast' }),
+    })
+    const q = r.ok ? await r.json() : null
+    const v = Number(q?.estimated_amount_out)
+    return v > 0 ? v : 0
+  } catch { return 0 }
 }
 
 function bump(st, o, usd) {
