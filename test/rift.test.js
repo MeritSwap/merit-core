@@ -92,6 +92,44 @@ describe('Rift status', () => {
   test('a malformed id is never asked', async () => { await expect(riftStatus('../orders')).resolves.toBe(null); });
 });
 
+describe('Rift Bitcoin payout seen before Rift reports it', () => {
+  const DEST = 'bc1qzauv0vmswr056y3kz848hjcvzjktyfdss906kl';
+  const PAY = '791d726e108893703a3794186db612cea3268adf6d1e7c96c6a311f0a47e1906';
+  const since = Date.UTC(2026, 11, 13, 12, 19);
+  const watch = { to: BTC, dest: DEST, expectedOut: 0.000302, since };
+  const tx = (o) => ({ txid: PAY, status: { confirmed: false }, vout: [{ scriptpubkey_address: DEST, value: 30177 }, { scriptpubkey_address: 'bc1qchange', value: 5000 }], ...o });
+  const both = (order, txs) => mock((u) => (u.includes('mempool.space') ? txs : { id: OID, ...order }));
+  const executing = { status: 'executing', deposit_tx: '0x' + 'a'.repeat(64), payout_tx: null };
+  test('an unconfirmed payment of the quoted amount shows as payout sent', async () => {
+    both(executing, [tx()]);
+    await expect(riftStatus(OID, watch)).resolves.toMatchObject({ status: 'pending', sending: true, out: [{ txID: PAY }] });
+  });
+  test('a payment far from the quoted amount is ignored', async () => {
+    both(executing, [tx({ vout: [{ scriptpubkey_address: DEST, value: 20000 }] })]);
+    await expect(riftStatus(OID, watch)).resolves.toMatchObject({ out: [{ txID: '' }] });
+  });
+  test('a confirmed payment from before the order is ignored', async () => {
+    both(executing, [tx({ status: { confirmed: true, block_time: since / 1000 - 3600 } })]);
+    await expect(riftStatus(OID, watch)).resolves.toMatchObject({ out: [{ txID: '' }] });
+  });
+  test('never counts as done: only Rift can say delivered', async () => {
+    both(executing, [tx({ status: { confirmed: true, block_time: since / 1000 + 600 } })]);
+    const r = await riftStatus(OID, watch);
+    expect(r.status).toBe('pending');
+  });
+  test('not looked up for other chains or a bad address', async () => {
+    const seen = [];
+    mock((u) => { seen.push(u); return { id: OID, ...executing }; });
+    await riftStatus(OID, { ...watch, to: ETH });
+    await riftStatus(OID, { ...watch, dest: 'bc1q/../x' });
+    expect(seen.some((u) => u.includes('mempool.space'))).toBe(false);
+  });
+  test('the payout Rift reports while still executing is shown', async () => {
+    both({ ...executing, payout_tx: PAY }, []);
+    await expect(riftStatus(OID)).resolves.toMatchObject({ out: [{ txID: PAY }] });
+  });
+});
+
 describe('Rift in the proxy', () => {
   const env = { TRACK_SECRET: 'test-secret', RIFT_API_KEY: 'rift-key' };
   const call = async (path, { method = 'POST', body = {}, e = env } = {}) => {

@@ -127,17 +127,45 @@ export async function riftOpen({ from, to, amount, dest, refundAddr }) {
   };
 }
 
-// Status → { status, type, in, out, outAmount, failed, review }; null while nothing was deposited
-export async function riftStatus(id) {
+// Rift marks an order "delivered" only once its Bitcoin payout is in a block, which can take half an hour or more.
+// Until then the payout is looked up on the Bitcoin network itself (mempool.space, read only), so the user sees
+// "Payout sent" with the transaction instead of a spinner. It is only for display: a swap counts as done, and as
+// volume, only when Rift reports it delivered.
+const MEMPOOL = "https://mempool.space/api";
+const BTC_ADDR = /^(bc1[02-9ac-hj-np-z]{11,87}|[13][1-9A-HJ-NP-Za-km-z]{25,34})$/;
+export async function btcPayoutTx({ dest, expectedOut, since }) {
+  if (!BTC_ADDR.test(String(dest || "")) || !(Number(expectedOut) > 0)) return "";
+  const r = await fetch(`${MEMPOOL}/address/${encodeURIComponent(dest)}/txs`);
+  if (!r.ok) return "";
+  const txs = await r.json().catch(() => []);
+  const want = Math.round(Number(expectedOut) * 1e8), from = Math.floor(Number(since || 0) / 1000) - 600;
+  for (const t of Array.isArray(txs) ? txs : []) {
+    // Only a payment that arrived after the order was opened, and close to the quoted amount (Rift fills at the
+    // price when the deposit lands, so a few percent either way)
+    // Without the order's time, only payments still waiting for a block are considered
+    if (t?.status?.confirmed && !(since && t.status.block_time >= from)) continue;
+    const got = (t?.vout || []).filter((v) => v?.scriptpubkey_address === dest).reduce((n, v) => n + (Number(v.value) || 0), 0);
+    if (got > 0 && Math.abs(got - want) <= want * 0.05 && /^[0-9a-f]{64}$/.test(t.txid || "")) return t.txid;
+  }
+  return "";
+}
+
+// Status → { status, type, in, out, outAmount, failed, review }; null while nothing was deposited.
+// With watch ({ to, dest, expectedOut, since }), a Bitcoin payout Rift hasn't reported yet is looked up as above.
+export async function riftStatus(id, watch = null) {
   if (!UUID.test(id || "")) return null;
   const o = await call(`order/${id}`);
   const base = { in: [{ txID: o.deposit_tx || "" }], explorer: "" };
+  if ((o.status === "funded" || o.status === "executing") && !o.payout_tx && watch?.to?.chain === "BTC") {
+    const tx = await btcPayoutTx(watch).catch(() => "");
+    if (tx) return { ...base, status: "pending", type: "swap", out: [{ txID: tx }], sending: true };
+  }
   switch (o.status) {
     case "delivered": return { ...base, status: "success", type: "swap", out: [{ txID: o.payout_tx || "" }], outAmount: Number(o.amount_out) > 0 ? Number(o.amount_out) : undefined };
     case "refunded": return { ...base, status: "refund", type: "refund", out: [{ txID: o.payout_tx || "" }] };
     // Halted by Rift's address screening, or a refund that couldn't be sent: Rift's team finishes it by hand
     case "frozen": return { ...base, status: "pending", type: "swap", out: [{ txID: "" }], failed: true, review: true };
-    case "funded": case "executing": return { ...base, status: "pending", type: "swap", out: [{ txID: "" }] };
+    case "funded": case "executing": return { ...base, status: "pending", type: "swap", out: [{ txID: o.payout_tx || "" }] };
     default: return o.deposit_tx ? { ...base, status: "pending", type: "swap", out: [{ txID: "" }] } : null;
   }
 }
