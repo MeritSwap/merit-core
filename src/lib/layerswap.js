@@ -68,9 +68,23 @@ function destinations(src) {
   return destCache.get(k);
 }
 
+// In the browser only the pair's two tokens are asked for ("?only=", trimmed by the /api/layerswap proxy): a few
+// hundred bytes instead of every network's token list, which would otherwise load with every page view
+const pairNets = new Map();
+const tokKey = (a) => { const n = NET[a?.chain]; return n && `${n}~${a.address ? String(a.address).toLowerCase() : "native." + String(a.symbol || "").toUpperCase()}`; };
+function networksFor(from, to) {
+  const want = [tokKey(from), tokKey(to)];
+  // Same format the proxy accepts; anything else can't be on Layerswap's list anyway
+  if (!want.every((w) => w && /^[A-Z0-9_]{3,40}~(?:native\.[A-Z0-9.]{1,20}|0x[0-9a-f]{40}|[0-9a-z]{32,44})$/.test(w))) return Promise.resolve([]);
+  const k = [...new Set(want)].sort().join(",");
+  if (!pairNets.has(k)) pairNets.set(k, call(`api/v2/networks?only=${encodeURIComponent(k)}`).catch((e) => { pairNets.delete(k); throw e; }));
+  return pairNets.get(k);
+}
+
 // Is this pair possible with a deposit address? (false until the source list arrives)
 export async function layerswapPair(from, to) {
-  const nets = await networks();
+  // The server already holds the full list (seeded from the API snapshot); the browser asks for this pair only
+  const nets = netsPromise ? await netsPromise : await networksFor(from, to);
   const f = match(nets, from), t = match(nets, to);
   if (!f || !t || f.network === t.network) return null;
   const set = await destinations(f);

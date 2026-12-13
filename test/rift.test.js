@@ -10,7 +10,7 @@ const BTC = { id: 'BTC.BTC', chain: 'BTC', symbol: 'BTC' }, ETH = { id: 'ETH.ETH
 const USDC = { id: 'ETH.USDC-0XA0B86991C6218B36C1D19D4A2E9EB0CE3606EB48', chain: 'ETH', symbol: 'USDC', address: '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48' };
 const QID = '01a0e938-82cb-72c2-9e28-109d455c5267', OID = '01a0e938-96a9-7d92-a5cb-bab585c2fc47';
 const quote = { id: QID, from: 'bitcoin.btc', to: 'ethereum.eth', amount_in: '0.1', estimated_amount_out: '3.261168168411266992', route: [{ type: 'venue', venue: 'rift_otc' }], integrator_fee_bps: null };
-const order = (b) => ({ id: OID, quote_id: b.quote_id, from: 'bitcoin.btc', to: 'ethereum.eth', amount_in: '0.1', deposit_address: 'bc1qdepositaddressxxxxxxxxxxxxxxxxxxxxxxx', to_address: b.to_address, refund_address: b.refund_address, status: 'awaiting_deposit', integrator_fee_bps: null, integrator_fee_recipient: null, merit_open: 'A'.repeat(24) });
+const order = (b) => ({ id: OID, quote_id: b.quote_id, from: 'bitcoin.btc', to: 'ethereum.eth', amount_in: '0.1', deposit_address: 'bc1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh', to_address: b.to_address, refund_address: b.refund_address, status: 'awaiting_deposit', integrator_fee_bps: null, integrator_fee_recipient: null, merit_open: 'A'.repeat(24) });
 const mock = (handler) => vi.stubGlobal('fetch', async (url, opt = {}) => {
   const body = opt.body ? JSON.parse(opt.body) : null;
   const r = handler(String(url), body);
@@ -64,6 +64,9 @@ describe('Rift order', () => {
     expect(ordered).toBe(false);
   });
   test('a missing deposit address is blocked', async () => { rift((o) => ({ ...o, deposit_address: '' })); await expect(open()).rejects.toThrow(/deposit address/); });
+  test('a deposit address that is not a Bitcoin address is blocked', async () => { rift((o) => ({ ...o, deposit_address: '0x86d526d6624AbC0178cF7296cD538Ecc080A95F1' })); await expect(open()).rejects.toThrow(/deposit address/); });
+  test('a deposit address with a broken checksum is blocked', async () => { rift((o) => ({ ...o, deposit_address: 'bc1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlj' })); await expect(open()).rejects.toThrow(/deposit address/); });
+  test('the user\'s own refund address is never shown as the deposit address', async () => { rift((o) => ({ ...o, deposit_address: R })); await expect(open()).rejects.toThrow(/deposit address/); });
 });
 
 describe('Rift asset echo', () => {
@@ -90,6 +93,7 @@ describe('Rift status', () => {
   test('frozen is shown as under review', async () => { await expect(st({ status: 'frozen', deposit_tx: 'a'.repeat(64) })).resolves.toMatchObject({ failed: true, review: true }); });
   test('nothing deposited yet', async () => { await expect(st({ status: 'awaiting_deposit' })).resolves.toBe(null); });
   test('a malformed id is never asked', async () => { await expect(riftStatus('../orders')).resolves.toBe(null); });
+  test('a malformed transaction id is dropped', async () => { await expect(st({ status: 'delivered', deposit_tx: 'javascript:alert(1)', payout_tx: '../../x' })).resolves.toMatchObject({ in: [{ txID: '' }], out: [{ txID: '' }] }); });
 });
 
 describe('Rift Bitcoin payout seen before Rift reports it', () => {

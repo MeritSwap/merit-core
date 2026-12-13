@@ -160,6 +160,18 @@ export async function openLimited(request, url) {
   return false
 }
 
+// Layerswap networks: name and tokens (symbol, contract, decimals) only; with a pair's token list, only those tokens
+function lsTrim(nets, only) {
+  const wanted = (n, t) => !only || only.some(([net, tok]) => net === n?.name && (tok.startsWith('native.')
+    ? !t?.contract && String(t?.symbol || '').toUpperCase() === tok.slice(7)
+    : String(t?.contract || '').toLowerCase() === tok))
+  return nets
+    .map((n) => ({ name: n?.name, tokens: (Array.isArray(n?.tokens) ? n.tokens : []).filter((t) => wanted(n, t)).map((t) => ({ symbol: t?.symbol, contract: t?.contract || null, decimals: t?.decimals })) }))
+    .filter((n) => !only || n.tokens.length)
+}
+const lsReply = (nets, only, ttl) => new Response(JSON.stringify({ data: only ? lsTrim(nets, only) : nets }), {
+  headers: { 'content-type': 'application/json', 'cache-control': ttl ? `public, max-age=${ttl}` : 'no-store' },
+})
 const json = (status, message) => new Response(JSON.stringify({ message }), { status, headers: { 'content-type': 'application/json' } })
 
 // Requests from outside (the browser, or anyone calling this proxy directly) may never add a fee or change the
@@ -292,6 +304,20 @@ export async function onRequest({ request, env, params, waitUntil }) {
   if (!internal && body && isOpen(service, path, body) && (await openLimited(request, url))) {
     return json(429, `Too many open swaps from your connection (${OPEN_MAX} per hour). Please complete one or wait for it to expire, then try again.`)
   }
+  // Layerswap network list for one pair: "?only=NETWORK~0xcontract" or "NETWORK~native.SYMBOL" (src/lib/layerswap.js).
+  // Upstream is asked for the full list (it has no filter); only the requested tokens are sent back.
+  let lsOnly = null
+  if (service === 'layerswap' && path === 'api/v2/networks' && url.searchParams.has('only')) {
+    const items = String(url.searchParams.get('only') || '').split(',')
+    if (items.length > 4 || !items.every((x) => /^[A-Z0-9_]{3,40}~(?:native\.[A-Z0-9.]{1,20}|0x[0-9a-f]{40}|[0-9a-z]{32,44})$/.test(x))) return json(400, 'Bad token list')
+    lsOnly = items.map((x) => x.split('~'))
+  }
+  // The full trimmed list is kept at the edge under the plain address; a pair's request is answered from it when it's there
+  const lsFullKey = service === 'layerswap' && path === 'api/v2/networks' ? new Request(`${url.origin}${url.pathname}`, { method: 'GET' }) : null
+  if (lsOnly && !internal) {
+    const full = await caches.default.match(lsFullKey).then((h) => h && h.json()).catch(() => null)
+    if (Array.isArray(full?.data)) return lsReply(full.data, lsOnly, 600)
+  }
   // GETs are cached by URL; "static" POSTs such as token lists (Relay currencies) by a digest of the body
   const rule = CACHE.find(([sv, re]) => sv === service && re.test(path))
   // In-process calls from the public API skip the edge cache: a cache read and write would each count against the
@@ -318,7 +344,7 @@ export async function onRequest({ request, env, params, waitUntil }) {
     try {
       // If the verification node doesn't answer, don't keep the user waiting: move to the next address after 8 s
       const signal = service === 'thornode2' ? AbortSignal.timeout(8000) : undefined
-      r = await fetch(base + upPath + url.search, { method: request.method, headers, body, signal })
+      r = await fetch(base + upPath + (lsOnly ? '' : url.search), { method: request.method, headers, body, signal })
       if (r.status !== 429 && r.status < 500) break
     } catch {
       r = new Response(JSON.stringify({ message: 'Upstream unreachable' }), { status: 502, headers: { 'content-type': 'application/json' } })
@@ -346,6 +372,19 @@ export async function onRequest({ request, env, params, waitUntil }) {
     const j = await r.json().catch(() => null)
     if (j?.id) j.merit_open = await openTag(env, 'rift', String(j.id))
     return new Response(JSON.stringify(j), { status: r.status, headers: out })
+  }
+  // Layerswap's network list is about 3 MB (logos, nodes, explorer templates and thousands of tokens). Only each
+  // network's name and its tokens' symbol, contract and decimals are sent on; with ?only=, just the pair's two tokens
+  // (a few hundred bytes), so the list no longer competes with the page's own scripts on a slow connection.
+  if (service === 'layerswap' && path === 'api/v2/networks' && request.method === 'GET' && r.ok) {
+    const j = await r.json().catch(() => null)
+    if (Array.isArray(j?.data)) {
+      const all = lsTrim(j.data, null)
+      if (!internal) waitUntil(caches.default.put(lsFullKey, new Response(JSON.stringify({ data: all }), { headers: { 'content-type': 'application/json', 'cache-control': `public, max-age=${ttl || 600}` } })).catch(() => {}))
+      return lsReply(all, lsOnly, ttl)
+    }
+    out.set('cache-control', 'no-store')
+    return new Response(JSON.stringify({ error: { message: 'Layerswap returned an unexpected network list.' } }), { status: 502, headers: out })
   }
   const res = new Response(r.body, { status: r.status, headers: out })
   if (cacheKey && r.ok) waitUntil(caches.default.put(cacheKey, res.clone()))

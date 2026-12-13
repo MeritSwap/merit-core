@@ -1,4 +1,4 @@
-import { sameAddr } from "./address";
+import { sameAddr, isValidAddress } from "./address";
 import { CONFIG } from "../config";
 import { qrDataUrl } from "./qr";
 
@@ -110,6 +110,9 @@ export async function riftOpen({ from, to, amount, dest, refundAddr }) {
   const want = Number(amount), got = Number(o.amount_in);
   if (!(got > 0) || Math.abs(got - want) > want * 1e-6) throw new Error("Security check failed: the deposit amount doesn't match. Nothing was sent.");
   if (!o.deposit_address) throw new Error("Rift didn't return a deposit address. Try again.");
+  // The deposit address must be a real address on the chain the user sends from, and never one of the user's own
+  if (!isValidAddress(from.chain, String(o.deposit_address).trim()) || sameAddr(o.deposit_address, dest) || sameAddr(o.deposit_address, refundAddr))
+    throw new Error("Security check failed: the deposit address isn't valid for this swap. Nothing was sent.");
   const qr = await qrDataUrl(o.deposit_address, { margin: 1, width: 240 });
   const now = Date.now();
   return {
@@ -152,10 +155,15 @@ export async function btcPayoutTx({ dest, expectedOut, since }) {
 
 // Status → { status, type, in, out, outAmount, failed, review }; null while nothing was deposited.
 // With watch ({ to, dest, expectedOut, since }), a Bitcoin payout Rift hasn't reported yet is looked up as above.
+// A transaction id as Rift reports it: hex (Bitcoin, EVM with or without 0x) or a Solana signature. Anything else is
+// dropped, so a malformed value never reaches a link or the page.
+const TXID = /^(?:0x)?[0-9a-fA-F]{64}$|^[1-9A-HJ-NP-Za-km-z]{64,90}$/;
+const txid = (v) => (TXID.test(String(v || "")) ? String(v) : "");
 export async function riftStatus(id, watch = null) {
   if (!UUID.test(id || "")) return null;
-  const o = await call(`order/${id}`);
-  const base = { in: [{ txID: o.deposit_tx || "" }], explorer: "" };
+  const raw = await call(`order/${id}`);
+  const o = { ...raw, deposit_tx: txid(raw.deposit_tx), payout_tx: txid(raw.payout_tx) };
+  const base = { in: [{ txID: o.deposit_tx }], explorer: "" };
   if ((o.status === "funded" || o.status === "executing") && !o.payout_tx && watch?.to?.chain === "BTC") {
     const tx = await btcPayoutTx(watch).catch(() => "");
     if (tx) return { ...base, status: "pending", type: "swap", out: [{ txID: tx }], sending: true };
