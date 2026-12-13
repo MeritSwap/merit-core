@@ -67,10 +67,13 @@ export function riftEchoOk(echo, asked, asset) {
   return asset?.address ? e !== native : e === a;
 }
 
+// Price comparison: "fast" mode gives each venue 1.5 s instead of up to 10 s, so a slow venue can't hold the Rift row
+// back (measured 2026-12-13: same price as "optimal" on BTC, USDT and SOL pairs). Opening an order uses the default
+// "optimal" quote, which the price check then compares with this one.
 export async function riftQuote({ from, to, amount }) {
   const p = riftPair(from, to);
   if (!p) throw Object.assign(new Error("No Rift route for this pair"), { unsupported: true });
-  const q = await call("quote", { from: p.f, to: p.t, amount_in: String(amount) });
+  const q = await call("quote", { from: p.f, to: p.t, amount_in: String(amount), quote_mode: "fast" });
   // A price for other coins than the ones asked for is never shown
   if (!riftEchoOk(q.from, p.f, from) || !riftEchoOk(q.to, p.t, to)) throw Object.assign(new Error("No Rift route for this pair"), { unsupported: true });
   const out = to1e8(q.estimated_amount_out);
