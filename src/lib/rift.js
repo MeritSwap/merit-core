@@ -56,19 +56,23 @@ export function to1e8(v) {
 // Rough delivery time: a Bitcoin deposit waits for its confirmation; payouts to Bitcoin need one block
 const eta = (from, to) => (from.chain === "BTC" ? 1800 : to.chain === "BTC" ? 900 : 180);
 
-// Is this the asset we asked for? Rift echoes "<chain>.<symbol>" (or the token address we sent)
-export function sameRiftAsset(echo, asked, asset) {
-  const e = String(echo || "").toLowerCase(), a = String(asked || "").toLowerCase();
-  if (!e || !a) return false;
-  if (e === a) return true;
-  const [chain] = a.split(".");
-  return e === `${chain}.${String(asset?.symbol || "").toLowerCase()}`;
+// Is the quote for the assets we asked for? Rift echoes a token as "<chain>.<its own symbol>" (USDT on Arbitrum is
+// "arbitrum.usdt0"), so a token is checked by its chain, and a native coin exactly. A token asked for by contract
+// must never come back as the chain's native coin.
+const low = (v) => String(v || "").toLowerCase();
+export function riftEchoOk(echo, asked, asset) {
+  const e = low(echo), a = low(asked), chain = a.split(".")[0];
+  if (!e || !a || e.split(".")[0] !== chain) return false;
+  const native = `${chain}.${NATIVE[asset?.chain] || ""}`;
+  return asset?.address ? e !== native : e === a;
 }
 
 export async function riftQuote({ from, to, amount }) {
   const p = riftPair(from, to);
   if (!p) throw Object.assign(new Error("No Rift route for this pair"), { unsupported: true });
   const q = await call("quote", { from: p.f, to: p.t, amount_in: String(amount) });
+  // A price for other coins than the ones asked for is never shown
+  if (!riftEchoOk(q.from, p.f, from) || !riftEchoOk(q.to, p.t, to)) throw Object.assign(new Error("No Rift route for this pair"), { unsupported: true });
   const out = to1e8(q.estimated_amount_out);
   if (!(BigInt(out) > 0n)) throw new Error("Rift returned no price.");
   // Merit adds no fee: a quote carrying one (only possible if the request was changed on the way) is refused
@@ -91,13 +95,14 @@ export async function riftOpen({ from, to, amount, dest, refundAddr }) {
   if (!p) throw new Error("No Rift route for this pair");
   const q = await call("quote", { from: p.f, to: p.t, amount_in: String(amount) });
   if (!UUID.test(q.id || "")) throw new Error("Rift didn't return a quote. Try again.");
+  if (!riftEchoOk(q.from, p.f, from) || !riftEchoOk(q.to, p.t, to)) throw new Error("Security check failed: the swap's coins don't match. Nothing was sent.");
   if (q.integrator_fee_bps) throw new Error("Security check failed: the quote carries a fee Merit didn't ask for. Nothing was sent.");
   const o = await call("order", { quote_id: q.id, to_address: dest, refund_address: refundAddr });
   // Security: is the order for this quote, this recipient, this refund address, these assets and this amount?
   if (!UUID.test(o.id || "") || o.quote_id !== q.id) throw new Error("Security check failed: the order doesn't match the quote. Nothing was sent.");
   if (!sameAddr(o.to_address, dest)) throw new Error("Security check failed: the swap's recipient doesn't match yours. Nothing was sent.");
   if (!o.refund_address || !sameAddr(o.refund_address, refundAddr)) throw new Error("Security check failed: the swap's refund address doesn't match yours. Nothing was sent.");
-  if (!sameRiftAsset(o.from, p.f, from) || !sameRiftAsset(o.to, p.t, to)) throw new Error("Security check failed: the swap's coins don't match. Nothing was sent.");
+  if (low(o.from) !== low(q.from) || low(o.to) !== low(q.to)) throw new Error("Security check failed: the swap's coins don't match. Nothing was sent.");
   if (o.integrator_fee_bps || o.integrator_fee_recipient) throw new Error("Security check failed: the swap adds a fee Merit didn't ask for. Nothing was sent.");
   const want = Number(amount), got = Number(o.amount_in);
   if (!(got > 0) || Math.abs(got - want) > want * 1e-6) throw new Error("Security check failed: the deposit amount doesn't match. Nothing was sent.");

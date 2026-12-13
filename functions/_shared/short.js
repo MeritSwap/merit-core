@@ -236,6 +236,8 @@ export async function verifyDone(o, env, created = 0) {
     const j = await getJson([`https://api.rift.trade/order/${o.i}`], { 'x-api-key': k })
     // Security: Rift's own record of this order, paid into this record's deposit address
     if (j?.id !== o.i || j.status !== 'delivered' || String(j.deposit_address || '').toLowerCase() !== String(o.a || '').toLowerCase()) return null
+    // Opened under Merit's key (Rift names the key's integrator "meritswap") and with no fee for anyone
+    if (j.integrator_id !== 'meritswap' || j.integrator_fee_bps) return null
     return { ok: true, usd: await riftUsd(j, k), ref: `rift:${o.i}`, tx: txs(j.deposit_tx, j.payout_tx) }
   }
   return null // chainflip: not counted if it can't be verified

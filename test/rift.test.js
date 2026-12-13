@@ -1,7 +1,7 @@
 // Rift: every order is checked field by field before a deposit address is shown, the proxy never lets a fee or
 // another integrator through, and a swap only counts as Merit's when Merit's server opened the order.
 import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
-import { riftAsset, riftPair, riftOpen, riftQuote, riftStatus, to1e8 } from '../src/lib/rift.js';
+import { riftAsset, riftPair, riftOpen, riftQuote, riftStatus, riftEchoOk, to1e8 } from '../src/lib/rift.js';
 import { verifyDone, openTag } from '../functions/_shared/short.js';
 
 const U = '0x86d526d6624AbC0178cF7296cD538Ecc080A95F1';
@@ -44,6 +44,7 @@ describe('Rift assets', () => {
 describe('Rift quote', () => {
   test('a priced quote', async () => { rift(); await expect(riftQuote({ from: BTC, to: ETH, amount: '0.1' })).resolves.toMatchObject({ source: 'rift', expected_amount_out: '326116816' }); });
   test('a quote carrying a fee is refused', async () => { rift(undefined, { ...quote, integrator_fee_bps: 50 }); await expect(riftQuote({ from: BTC, to: ETH, amount: '0.1' })).rejects.toThrow(/fee/); });
+  test('a price for another coin is never shown', async () => { rift(undefined, { ...quote, to: 'ethereum.weth' }); await expect(riftQuote({ from: BTC, to: ETH, amount: '0.1' })).rejects.toMatchObject({ unsupported: true }); });
   test('a refused pair shows as no route', async () => { mock(() => ({ __status: 422, error: 'no venue can fill this pair' })); await expect(riftQuote({ from: BTC, to: ETH, amount: '0.1' })).rejects.toMatchObject({ unsupported: true }); });
 });
 
@@ -56,7 +57,30 @@ describe('Rift order', () => {
   test('other amount is blocked', async () => { rift((o) => ({ ...o, amount_in: '0.2' })); await expect(open()).rejects.toThrow(/amount/); });
   test('an order from another quote is blocked', async () => { rift((o) => ({ ...o, quote_id: '00000000-0000-0000-0000-000000000000' })); await expect(open()).rejects.toThrow(/quote/); });
   test('an added fee is blocked', async () => { rift((o) => ({ ...o, integrator_fee_bps: 30, integrator_fee_recipient: '0xEVIL' })); await expect(open()).rejects.toThrow(/fee/); });
+  test('a quote for another coin is blocked before any order', async () => {
+    let ordered = false;
+    mock((u, b) => (u.endsWith('/quote') ? { ...quote, to: 'ethereum.usdt' } : (ordered = true, order(b))));
+    await expect(open()).rejects.toThrow(/coins/);
+    expect(ordered).toBe(false);
+  });
   test('a missing deposit address is blocked', async () => { rift((o) => ({ ...o, deposit_address: '' })); await expect(open()).rejects.toThrow(/deposit address/); });
+});
+
+describe('Rift asset echo', () => {
+  const ARB_USDT = { chain: 'ARB', symbol: 'USDT', address: '0xfd086bc7cd5c481dcc9c85ebe478a1c0b69fcbb9' };
+  test('a token may come back under Rift\'s own symbol on the same chain', () => {
+    expect(riftEchoOk('arbitrum.usdt0', riftAsset(ARB_USDT), ARB_USDT)).toBe(true);
+    expect(riftEchoOk('ethereum.usdc', riftAsset(USDC), USDC)).toBe(true);
+  });
+  test('another chain, or a token turned into the native coin, is refused', () => {
+    expect(riftEchoOk('base.usdc', riftAsset(USDC), USDC)).toBe(false);
+    expect(riftEchoOk('ethereum.eth', riftAsset(USDC), USDC)).toBe(false);
+    expect(riftEchoOk('arbitrum.eth', riftAsset(ARB_USDT), ARB_USDT)).toBe(false);
+  });
+  test('a native coin must come back exactly', () => {
+    expect(riftEchoOk('ethereum.eth', 'ethereum.eth', ETH)).toBe(true);
+    expect(riftEchoOk('ethereum.weth', 'ethereum.eth', ETH)).toBe(false);
+  });
 });
 
 describe('Rift status', () => {
@@ -112,7 +136,7 @@ describe('Rift in the proxy', () => {
 describe('Rift swaps in the volume', () => {
   const env = { TRACK_SECRET: 'test-secret', RIFT_API_KEY: 'rift-key' };
   const rec = async (tag) => ({ s: 'rift', i: OID, a: 'bc1qdep', d: U, n: '0.1', f: { id: 'BTC.BTC', symbol: 'BTC', chain: 'BTC' }, t: { id: 'ETH.ETH', symbol: 'ETH', chain: 'ETH' }, x: tag === undefined ? await openTag(env, 'rift', OID) : tag });
-  const delivered = { id: OID, status: 'delivered', from: 'bitcoin.btc', to: 'ethereum.eth', amount_in: '0.1', amount_out: '3.2', deposit_address: 'bc1qdep', deposit_tx: 'a'.repeat(64), payout_tx: '0x' + 'b'.repeat(64) };
+  const delivered = { id: OID, integrator_id: 'meritswap', integrator_fee_bps: null, status: 'delivered', from: 'bitcoin.btc', to: 'ethereum.eth', amount_in: '0.1', amount_out: '3.2', deposit_address: 'bc1qdep', deposit_tx: 'a'.repeat(64), payout_tx: '0x' + 'b'.repeat(64) };
   afterEach(() => vi.unstubAllGlobals());
   test('an order Merit opened counts, valued by Rift in USDC', async () => {
     mock((u) => (u.endsWith('/quote') ? { estimated_amount_out: '9500.5' } : delivered));
@@ -126,6 +150,12 @@ describe('Rift swaps in the volume', () => {
     mock(() => delivered);
     await expect(verifyDone(await rec('B'.repeat(24)), env)).resolves.toBe(null);
     await expect(verifyDone(await rec(null), env)).resolves.toBe(null);
+  });
+  test('an order under another integrator, or carrying a fee, never counts', async () => {
+    mock(() => ({ ...delivered, integrator_id: 'otherapp' }));
+    await expect(verifyDone(await rec(), env)).resolves.toBe(null);
+    mock(() => ({ ...delivered, integrator_fee_bps: 50 }));
+    await expect(verifyDone(await rec(), env)).resolves.toBe(null);
   });
   test('an order paid into another address, or not delivered, never counts', async () => {
     mock(() => ({ ...delivered, deposit_address: 'bc1qother' }));
