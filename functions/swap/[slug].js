@@ -1,7 +1,7 @@
 // /swap/<a>-to-<b>: adds the live price summary to the prebuilt HTML page (on the server, cached; see cachedSnapshot).
 // If prices can't be fetched the page is served as is; the swap screen fetches live prices in the browser anyway.
 import { parsePair, pairDescLive } from '../../src/lib/pairs.js'
-import { pairSnapshot, snapshotHtml } from '../_shared/pairquote.js'
+import { pairSnapshot, marketSnapshot, snapshotHtml } from '../_shared/pairquote.js'
 import { snapView } from '../../src/lib/pairs.js'
 
 const TTL = 20 * 60          // a summary older than this is refreshed in the background
@@ -16,7 +16,7 @@ async function cachedSnapshot(env, p, waitUntil, origin) {
   const cache = caches.default
   const key = new Request(`${origin}/__pairsnap/${p.slug}`)
   const refresh = () => {
-    const job = pairSnapshot(env, p.a, p.b).then(async (s) => {
+    const job = (p.priv ? marketSnapshot : pairSnapshot)(env, p.a, p.b).then(async (s) => {
       await cache.put(key, new Response(JSON.stringify({ at: Date.now(), s }), { headers: { 'content-type': 'application/json', 'cache-control': `public, max-age=${KEEP}` } }))
       return s
     })
@@ -40,8 +40,8 @@ export async function onRequestGet({ request, env, params, next, waitUntil }) {
     res = await env.ASSETS.fetch(new Request(new URL('/', request.url), request))
     return new Response(res.body, { status: 200, headers: res.headers })
   }
-  // Monero pairs are Private mode only: the server's THORChain/Maya/NEAR price summary doesn't apply to them
-  if (!p || p.priv || !res.ok || !(res.headers.get('content-type') || '').includes('text/html')) return res
+  // Monero pairs are Private mode only: they get a market-rate summary instead of route quotes (see marketSnapshot)
+  if (!p || !res.ok || !(res.headers.get('content-type') || '').includes('text/html')) return res
   const s = await cachedSnapshot(env, p, waitUntil, new URL(request.url).origin).catch(() => null)
   if (!s) return res
   const v = snapView(s)

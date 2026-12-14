@@ -1,4 +1,5 @@
-// Live price summary fetched on the server for coin pair pages (THORChain, Maya, NEAR Intents).
+// Live price summary fetched on the server for coin pair pages (THORChain, Maya, NEAR Intents;
+// Monero pairs, which only Houdini's private route swaps, get the market rate from CoinGecko instead).
 // Embedded in the HTML so search engines and visitors without JavaScript also see real, current numbers.
 import { COINS, niceAmount, snapView } from '../../src/lib/pairs.js'
 
@@ -76,6 +77,22 @@ export async function pairSnapshot(env, a, b) {
   return { t: Date.now(), amt, usd: Math.round(amt * pa), pa, pb: pb || null, routes }
 }
 
+// Monero pairs: the market rate from CoinGecko, clearly labeled as such. Houdini isn't asked from the server: its
+// quotes require the visitor's own IP address, browser and time zone for compliance, which a cached page can't carry.
+const CG = 'https://api.coingecko.com/api/v3/simple/price'
+export async function marketSnapshot(env, a, b) {
+  const A = COINS[a], B = COINS[b]
+  if (!A?.cg || !B?.cg) throw new Error('no market id')
+  const k = (env.COINGECKO_DEMO_KEY || '').trim()
+  const j = await getJson(`${CG}?ids=${A.cg},${B.cg}&vs_currencies=usd&include_24hr_change=true`, { headers: k ? { 'x-cg-demo-api-key': k } : {} })
+  const pa = Number(j[A.cg]?.usd), pb = Number(j[B.cg]?.usd)
+  if (!(pa > 0 && pb > 0)) throw new Error('no price')
+  const amt = nice(1000 / pa)
+  const ch = (x) => (Number.isFinite(Number(x)) ? Math.round(Number(x) * 100) / 100 : null)
+  return { t: Date.now(), kind: 'market', amt, usd: Math.round(amt * pa), pa, pb, ca: ch(j[A.cg]?.usd_24h_change), cb: ch(j[B.cg]?.usd_24h_change),
+    routes: [{ name: 'Market rate', out: fix(amt * pa / pb), secs: null }] }
+}
+
 const esc = (t) => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 const num = (x) => Number(x).toLocaleString('en-US', { maximumFractionDigits: x >= 100 ? 2 : x >= 1 ? 4 : 6 })
 const usd = (x) => '$' + Number(x).toLocaleString('en-US', { maximumFractionDigits: x >= 100 ? 0 : 2 })
@@ -83,6 +100,11 @@ const usd = (x) => '$' + Number(x).toLocaleString('en-US', { maximumFractionDigi
 // HTML fragment readable without JavaScript
 export function snapshotHtml(s, A, B) {
   const v = snapView(s)
+  if (s.kind === 'market') return `<section><h2>${esc(A.sym)} to ${esc(B.sym)} market rate</h2>`
+    + `<p>1 ${esc(A.sym)} ≈ ${num(v.rate)} ${esc(B.sym)} and 1 ${esc(B.sym)} ≈ ${num(1 / v.rate)} ${esc(A.sym)} at market prices from CoinGecko (${new Date(s.t).toUTCString()}). `
+    + `A private swap pays somewhat less than this: the route's costs (Houdini says its partners' fees average about 2%) and network fees are included in the quote. Merit adds 0%.</p>`
+    + `<h3>${esc(A.sym)} to ${esc(B.sym)} at the market rate</h3><table><thead><tr><th>${esc(A.sym)}</th><th>${esc(B.sym)}</th><th>USD</th></tr></thead><tbody>`
+    + v.rows.map((r) => `<tr><td>${num(r.a)} ${esc(A.sym)}</td><td>${num(r.b)} ${esc(B.sym)}</td><td>~${usd(r.u)}</td></tr>`).join('') + `</tbody></table></section>`
   return `<section><h2>Live ${esc(A.sym)} to ${esc(B.sym)} rate</h2>`
     + `<p>1 ${esc(A.sym)} ≈ ${num(v.rate)} ${esc(B.sym)} through ${esc(v.best.name)}, the best route when last checked (${new Date(s.t).toUTCString()}).</p>`
     + `<table><thead><tr><th>Route</th><th>You receive for ${num(s.amt)} ${esc(A.sym)} (~${usd(s.usd)})</th></tr></thead><tbody>`

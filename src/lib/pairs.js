@@ -2,36 +2,36 @@
 // Nothing browser- or React-specific belongs in this file.
 
 export const COINS = {
-  btc: { sym: "BTC", name: "Bitcoin", id: "BTC.BTC", net: "the Bitcoin network", conf: "10–30 minutes (1–2 block confirmations)", addr: "a Bitcoin address (starting with bc1, 1 or 3)",
+  btc: { cg: "bitcoin", sym: "BTC", name: "Bitcoin", id: "BTC.BTC", net: "the Bitcoin network", conf: "10–30 minutes (1–2 block confirmations)", addr: "a Bitcoin address (starting with bc1, 1 or 3)",
     about: "Bitcoin is the original cryptocurrency and the largest by market value. Merit swaps native BTC on the Bitcoin network — not a wrapped token on another chain." },
-  eth: { sym: "ETH", name: "Ethereum", id: "ETH.ETH", net: "Ethereum mainnet", conf: "about 1–3 minutes", addr: "an Ethereum address (starting with 0x)",
+  eth: { cg: "ethereum", sym: "ETH", name: "Ethereum", id: "ETH.ETH", net: "Ethereum mainnet", conf: "about 1–3 minutes", addr: "an Ethereum address (starting with 0x)",
     about: "Ether is the native asset of Ethereum, the largest smart-contract network. Swaps to ETH are paid out on Ethereum mainnet to any 0x address you control." },
-  sol: { sym: "SOL", name: "Solana", id: "SOL.SOL", net: "Solana", conf: "a few seconds", addr: "a Solana address",
+  sol: { cg: "solana", sym: "SOL", name: "Solana", id: "SOL.SOL", net: "Solana", conf: "a few seconds", addr: "a Solana address",
     about: "SOL is the native token of Solana, a fast, low-fee blockchain. Merit delivers native SOL directly to your Solana wallet address." },
-  xrp: { sym: "XRP", name: "XRP", id: "XRP.XRP", net: "the XRP Ledger", conf: "a few seconds", addr: "an XRP Ledger address (starting with r)",
+  xrp: { cg: "ripple", sym: "XRP", name: "XRP", id: "XRP.XRP", net: "the XRP Ledger", conf: "a few seconds", addr: "an XRP Ledger address (starting with r)",
     about: "XRP is the native asset of the XRP Ledger, known for settling payments in seconds. Some exchanges require a destination tag; self-custody wallets usually don't." },
-  doge: { sym: "DOGE", name: "Dogecoin", id: "DOGE.DOGE", net: "the Dogecoin network", conf: "about 5–15 minutes", addr: "a Dogecoin address (starting with D)",
+  doge: { cg: "dogecoin", sym: "DOGE", name: "Dogecoin", id: "DOGE.DOGE", net: "the Dogecoin network", conf: "about 5–15 minutes", addr: "a Dogecoin address (starting with D)",
     about: "Dogecoin is one of the oldest and most traded proof-of-work coins. Merit swaps native DOGE on its own chain, with no wrapping." },
-  ltc: { sym: "LTC", name: "Litecoin", id: "LTC.LTC", net: "the Litecoin network", conf: "about 5–15 minutes", addr: "a Litecoin address (starting with ltc1, L or M)",
+  ltc: { cg: "litecoin", sym: "LTC", name: "Litecoin", id: "LTC.LTC", net: "the Litecoin network", conf: "about 5–15 minutes", addr: "a Litecoin address (starting with ltc1, L or M)",
     about: "Litecoin is a long-running Bitcoin-style network with faster blocks and low fees, often used to move value quickly between wallets." },
-  bch: { sym: "BCH", name: "Bitcoin Cash", id: "BCH.BCH", net: "the Bitcoin Cash network", conf: "about 10–30 minutes", addr: "a Bitcoin Cash address (bitcoincash: or q…)",
+  bch: { cg: "bitcoin-cash", sym: "BCH", name: "Bitcoin Cash", id: "BCH.BCH", net: "the Bitcoin Cash network", conf: "about 10–30 minutes", addr: "a Bitcoin Cash address (bitcoincash: or q…)",
     about: "Bitcoin Cash is a Bitcoin fork with larger blocks and low fees. Merit swaps native BCH on its own chain." },
-  bnb: { sym: "BNB", name: "BNB", id: "BSC.BNB", net: "BNB Chain", conf: "under a minute", addr: "a BNB Chain address (starting with 0x)",
+  bnb: { cg: "binancecoin", sym: "BNB", name: "BNB", id: "BSC.BNB", net: "BNB Chain", conf: "under a minute", addr: "a BNB Chain address (starting with 0x)",
     about: "BNB is the native asset of BNB Chain, an EVM network with low fees. Swaps to BNB are paid out on BNB Chain to any 0x address." },
-  avax: { sym: "AVAX", name: "Avalanche", id: "AVAX.AVAX", net: "the Avalanche C-Chain", conf: "a few seconds", addr: "an Avalanche C-Chain address (starting with 0x)",
+  avax: { cg: "avalanche-2", sym: "AVAX", name: "Avalanche", id: "AVAX.AVAX", net: "the Avalanche C-Chain", conf: "a few seconds", addr: "an Avalanche C-Chain address (starting with 0x)",
     about: "AVAX is the native token of Avalanche's C-Chain, an EVM network with fast finality." },
-  trx: { sym: "TRX", name: "Tron", id: "TRON.TRX", net: "the Tron network", conf: "about a minute", addr: "a Tron address (starting with T)",
+  trx: { cg: "tron", sym: "TRX", name: "Tron", id: "TRON.TRX", net: "the Tron network", conf: "about a minute", addr: "a Tron address (starting with T)",
     about: "TRX is the native token of Tron, a network widely used for low-cost stablecoin transfers." },
-  atom: { sym: "ATOM", name: "Cosmos", id: "GAIA.ATOM", net: "the Cosmos Hub", conf: "under a minute", addr: "a Cosmos address (starting with cosmos1)",
+  atom: { cg: "cosmos", sym: "ATOM", name: "Cosmos", id: "GAIA.ATOM", net: "the Cosmos Hub", conf: "under a minute", addr: "a Cosmos address (starting with cosmos1)",
     about: "ATOM is the native token of the Cosmos Hub, the center of the interchain ecosystem." },
-  zec: { sym: "ZEC", name: "Zcash", id: "ZEC.ZEC", net: "the Zcash network", conf: "about 10–20 minutes", addr: "a Zcash address (shielded u1 or transparent t1)",
+  zec: { cg: "zcash", sym: "ZEC", name: "Zcash", id: "ZEC.ZEC", net: "the Zcash network", conf: "about 10–20 minutes", addr: "a Zcash address (shielded u1 or transparent t1)",
     about: "Zcash is a privacy-focused cryptocurrency. Merit can pay out to a shielded (u1) address through NEAR Intents, so the ZEC you receive lands straight in the shielded pool. Transparent (t1) addresses work on every route." },
-  usdt: { sym: "USDT", name: "Tether", id: "ETH.USDT-0XDAC17F958D2EE523A2206206994597C13D831EC7", net: "Ethereum (ERC-20)", conf: "about 1–3 minutes", addr: "an Ethereum address (starting with 0x)",
+  usdt: { cg: "tether", sym: "USDT", name: "Tether", id: "ETH.USDT-0XDAC17F958D2EE523A2206206994597C13D831EC7", net: "Ethereum (ERC-20)", conf: "about 1–3 minutes", addr: "an Ethereum address (starting with 0x)",
     about: "USDT is the largest US-dollar stablecoin. This page swaps the ERC-20 version on Ethereum; other networks can be picked in the swap." },
-  usdc: { sym: "USDC", name: "USD Coin", id: "ETH.USDC-0XA0B86991C6218B36C1D19D4A2E9EB0CE3606EB48", net: "Ethereum (ERC-20)", conf: "about 1–3 minutes", addr: "an Ethereum address (starting with 0x)",
+  usdc: { cg: "usd-coin", sym: "USDC", name: "USD Coin", id: "ETH.USDC-0XA0B86991C6218B36C1D19D4A2E9EB0CE3606EB48", net: "Ethereum (ERC-20)", conf: "about 1–3 minutes", addr: "an Ethereum address (starting with 0x)",
     about: "USDC is a fully reserved US-dollar stablecoin issued by Circle. This page swaps the ERC-20 version on Ethereum." },
   // Monero is Private mode only (Houdini): pages with this coin open the swap screen on the Private tab
-  xmr: { sym: "XMR", name: "Monero", id: "XMR.XMR", priv: true, net: "the Monero network", conf: "about 20 minutes (10 confirmations)", addr: "a Monero address (starting with 4 or 8)",
+  xmr: { cg: "monero", sym: "XMR", name: "Monero", id: "XMR.XMR", priv: true, net: "the Monero network", conf: "about 20 minutes (10 confirmations)", addr: "a Monero address (starting with 4 or 8)",
     about: "Monero is the leading privacy coin: amounts, senders and receivers are hidden on its blockchain by default. Merit swaps native XMR through its Private mode, powered by Houdini." },
 };
 
@@ -63,7 +63,9 @@ export const pairDesc = (p) => p.priv
   : p.from.sym === "ZEC" ? `Swap Zcash (ZEC) to native ${p.to.name} (${p.to.sym}) at the best rate. Send from a shielded or transparent wallet. 0% added, no account.`
   : `Swap native ${p.from.name} (${p.from.sym}) to ${p.to.name} (${p.to.sym}) at the best rate from THORChain, NEAR Intents, Chainflip and more. 0% added.`;
 // With the live price on the server (functions/swap/[slug].js): short, so it isn't cut off in search results
-export const pairDescLive = (p, rate) => `1 ${p.from.sym} ≈ ${rate} ${p.to.sym} right now. ` + (!p.priv && p.to.sym === "ZEC"
+export const pairDescLive = (p, rate) => `1 ${p.from.sym} ≈ ${rate} ${p.to.sym} right now. ` + (p.priv
+  ? `Swap ${p.from.name} to ${p.to.name} privately through two separate exchanges. No sign-up, no KYC.`
+  : p.to.sym === "ZEC"
   ? `Swap native ${p.from.name} to Zcash, paid to a shielded u1 or transparent t1 address. 0% added.`
   : `Swap native ${p.from.name} to ${p.to.name} at the best live cross-chain rate. 0% added.`);
 
@@ -158,17 +160,67 @@ const EXTRA = {
     ] },
   ],
   "usdt-to-xmr": [
+    { h: "Why swap USDT to XMR", p: [
+      "USDT is a token its issuer controls: Tether can freeze the USDT held at any address, and every transfer is public on Ethereum. Monero has no issuer who can freeze it, and its blockchain hides the sender, the receiver and the amount by default.",
+      "The trade-off is price: USDT holds a dollar value, XMR moves with the market. Many people swap only part of their stablecoins, or swap back to USDT later on the same page in reverse.",
+    ] },
     { h: "Before you send USDT", p: [
       "This page swaps USDT on Ethereum (ERC-20). Sending it needs a small Ethereum network fee paid in ETH, so keep a little ETH in the same wallet. Send the exact USDT amount the quote shows, in one transfer, from a wallet you control.",
-      "Every XMR swap on Merit runs through Private mode: your USDT goes to one exchange, the value moves through a second one, and XMR is paid to your Monero address, so the two ends aren't linked on-chain.",
-      "Merit adds 0% to the swap. The private route's spread for its two exchange hops and the network fees are already included in the amount the quote shows.",
+    ] },
+  ],
+  "usdc-to-xmr": [
+    { h: "Why swap USDC to XMR", p: [
+      "USDC is issued by Circle, which can block the USDC held at an address, and every transfer is public on Ethereum. Monero has no issuer and hides the sender, the receiver and the amount of every transaction by default.",
+      "This page swaps USDC on Ethereum (ERC-20). Sending it needs a small network fee paid in ETH, so keep a little ETH in the same wallet.",
     ] },
   ],
   "eth-to-xmr": [
+    { h: "Why swap ETH to XMR", p: [
+      "Everything on Ethereum is public: anyone who knows your address can see its balance, every token it holds and every transfer it ever made. Monero hides the sender, the receiver and the amount of each transaction by default, so XMR is where many people keep the part of their funds they don't want on display.",
+      "The private route also breaks the link between the two ends: the ETH you send and the XMR you receive aren't tied together on-chain.",
+    ] },
     { h: "Before you send ETH", p: [
-      "Send the exact ETH amount the quote shows, in one transfer, from a wallet you control, and keep a little extra ETH in the wallet for the network fee.",
-      "Every XMR swap on Merit runs through Private mode: your ETH goes to one exchange, the value moves through a second one, and XMR is paid to your Monero address, so the two ends aren't linked on-chain.",
-      "Merit adds 0% to the swap. The private route's spread for its two exchange hops and the network fees are already included in the amount the quote shows.",
+      "This page swaps native ETH on Ethereum mainnet. Send the exact ETH amount the quote shows, in one transfer, from a wallet you control, and keep a little extra ETH in the wallet for the network fee.",
+    ] },
+  ],
+  "sol-to-xmr": [
+    { h: "Why swap SOL to XMR", p: [
+      "Solana is fast and cheap, but it's also fully public: explorers show every balance and transfer of an address in real time. Swapping SOL to XMR moves the value to a chain that hides the sender, the receiver and the amount by default.",
+      "Solana itself confirms in seconds, so almost all of the waiting is the two exchange hops and Monero's own 10-block lock on the XMR you receive.",
+    ] },
+    { h: "Before you send SOL", p: [
+      "Send from a Solana wallet you control, such as Phantom, Solflare or Backpack, and keep a little SOL (0.01 is plenty) for the network fee. Send the exact amount the quote shows in one transfer.",
+    ] },
+  ],
+  "ltc-to-xmr": [
+    { h: "Why swap LTC to XMR", p: [
+      "Litecoin works like Bitcoin: every regular transaction is public and can be followed from address to address. Monero hides the sender, the receiver and the amount by default. LTC's low fees and 2.5-minute blocks make it one of the cheaper coins to start a private swap from.",
+    ] },
+    { h: "Before you send LTC", p: [
+      "Send from a regular Litecoin address (ltc1, L or M) in a wallet you control, in one transfer, for the exact amount the quote shows. The swap starts once the deposit has the confirmations the exchange needs, usually a few blocks.",
+    ] },
+  ],
+  "xmr-to-usdt": [
+    { h: "Why swap XMR to USDT", p: [
+      "USDT holds a dollar value, so swapping XMR to USDT locks in a price without selling through an exchange account. Merit pays USDT on Ethereum (ERC-20) straight to your own address.",
+      "Once it arrives, the USDT is public on Ethereum like any token. To move it later you'll need a little ETH in the same wallet for the network fee.",
+    ] },
+  ],
+  "xmr-to-eth": [
+    { h: "Why swap XMR to ETH", p: [
+      "ETH is what you need for anything on Ethereum: paying network fees, using apps or holding the chain's main asset. The private route pays native ETH to your 0x address, and nothing on-chain links that payout to the XMR you sent.",
+      "From the moment it arrives, the ETH is public like every Ethereum balance. Use a fresh address if you don't want it grouped with your other activity.",
+    ] },
+  ],
+  "xmr-to-sol": [
+    { h: "Why swap XMR to SOL", p: [
+      "SOL pays for everything on Solana and moves in seconds for a fraction of a cent. The private route pays native SOL to your Solana address, with no on-chain link back to the XMR you sent.",
+      "The SOL is public from the moment it arrives. A fresh address keeps it apart from your other Solana activity.",
+    ] },
+  ],
+  "xmr-to-ltc": [
+    { h: "Why swap XMR to LTC", p: [
+      "Litecoin is widely accepted by payment processors and cheap to send, which makes it a practical way to spend value held in Monero. The private route pays native LTC to your address, with no on-chain link back to the XMR you sent.",
     ] },
   ],
 };
@@ -177,7 +229,7 @@ const EXTRA = {
 export function pairContent(p) {
   const A = p.from, B = p.to;
   const related = PAIRS.filter((s) => s !== p.slug && (s.startsWith(`${p.a}-to-`) || s.endsWith(`-to-${p.b}`) || s === `${p.b}-to-${p.a}`)).slice(0, 12);
-  if (p.priv) return { ...privContent(p, A, B, related), extra: EXTRA[p.slug] || [] };
+  if (p.priv) { const { more, ...c } = privContent(p, A, B, related); return { ...c, extra: [...(EXTRA[p.slug] || []), ...more] }; }
   return {
     extra: EXTRA[p.slug] || [],
     h1: `Swap ${A.name} (${A.sym}) to ${B.name} (${B.sym})`,
@@ -191,7 +243,7 @@ export function pairContent(p) {
       { h: `About ${A.name} and ${B.name}`, p: [A.about, B.about] },
       { h: "Time and fees", p: [
         `Deposits on ${A.net} usually confirm in ${A.conf}; payouts on ${B.net} then take ${B.conf}. Merit shows the estimated time for every route before you swap.`,
-        `Merit adds no fee. Each route's own liquidity, solver and network fees are already included in the amount you see, and every swap has a minimum payout — if the price moves past it, you are refunded instead.`,
+        `Merit adds no fee. Each route's own liquidity, solver and network fees are already included in the amount you see, and almost every route sets a minimum payout — if the price moves past it, you are refunded instead. RIFT fills at the market price when your deposit arrives.`,
       ] },
     ],
     faq: [
@@ -207,37 +259,58 @@ export function pairContent(p) {
   };
 }
 
-// Monero pairs: Private mode (Houdini) copy. No fee claims: the route's fees are shown included in the quote.
+// Monero pairs: Private mode (Houdini) copy. No fee claims beyond Houdini's own published average.
+// "an ETH", "an XMR", "a BTC": the article follows how the ticker is read out loud
+const an = (sym) => (/^(ETH|XMR|LTC|XRP|ATOM|AVAX)$/.test(sym) ? "an" : "a");
 function privContent(p, A, B, related) {
   // The Private route (Houdini) only accepts a transparent (t1) address for Zcash
   const ad = (x) => (x.sym === "ZEC" ? "a transparent Zcash address (starting with t1)" : x.addr);
   const ab = (x) => (x.sym === "ZEC" ? "Zcash is a privacy-focused cryptocurrency with optional shielded transactions. Private swaps pay out to and refund to transparent (t1) addresses; you can shield the ZEC in your wallet afterwards." : x.about);
+  const toX = B.sym === "XMR", other = toX ? A : B;
   const zFaq = A.sym === "ZEC"
     ? [[`Can I send from a shielded Zcash wallet?`, `Yes. Send to the one-time deposit address from your shielded wallet as usual. The refund address has to be a transparent (t1) address, because that's the only kind the private route can pay back to.`]]
     : B.sym === "ZEC"
       ? [[`Can I receive shielded ZEC?`, `Not directly: the private route pays out to a transparent (t1) address. Once the ZEC arrives, shield it in your wallet (Zashi and other Zcash wallets do this in one tap). For a direct payout to a shielded u1 address from BTC, ETH or other coins, use the normal Swap tab, where NEAR Intents supports it.`]]
       : [];
+  const xFaq = toX
+    ? [[`When can I spend the XMR I receive?`, `Monero locks every incoming payment for 10 blocks, about 20 minutes. Your wallet shows the XMR right away as "locked" or "pending", and it becomes spendable once those 10 blocks have passed.`],
+       [`Can I use a Monero subaddress?`, `Yes, and it's the better choice. Subaddresses start with 8; your wallet can make a new one for every swap, so separate payments can't be linked to each other by the address.`]]
+    : [[`How many confirmations does my XMR deposit need?`, `Usually 10, about 20 minutes, because Monero only lets a payment be spent after 10 blocks. The private route starts the swap once the deposit is confirmed, so plan for that wait on top of the swap itself.`],
+       [`Can I send XMR from an exchange account?`, `It works if the exchange sends the exact amount to the deposit address in one transaction, but some exchanges batch or delay withdrawals, which can push the deposit past the quote's validity. Sending from your own Monero wallet is more reliable.`]];
   return {
     h1: `Swap ${A.name} (${A.sym}) to ${B.name} (${B.sym}) privately`,
-    lead: `Swap ${A.sym} to ${B.sym} without an account or KYC. Merit's Private mode, powered by Houdini, sends your swap through two separate exchanges, so the coins you receive aren't linked on-chain to the ones you sent.`,
+    lead: `Swap ${A.sym} to ${B.sym} without an account or KYC. Merit's Private mode, powered by Houdini, sends your swap through two separate exchanges, so the coins you receive aren't linked on-chain to the ones you sent. Merit adds 0% to the rate.`,
     sections: [
       { h: `How to swap ${A.sym} to ${B.sym}`, list: [
         `Open the Private tab (this page already does), pick ${A.sym} and ${B.sym}, and enter the amount. The best private rate appears as you type.`,
-        `Paste ${ad(B)} where you want to receive ${B.sym}. Add a ${A.sym} refund address too, in case the swap can't complete.`,
+        `Paste ${ad(B)} where you want to receive ${B.sym}. Add ${an(A.sym)} ${A.sym} refund address too, in case the swap can't complete.`,
         `Send the exact ${A.sym} amount to the one-time deposit address from any wallet. Your ${B.sym} arrives at your address once both exchange hops are done.`,
       ] },
       { h: `About ${A.name} and ${B.name}`, p: [ab(A), ab(B)] },
       { h: "Time and fees", p: [
-        `A private swap takes longer than a direct one: usually ${A.sym === "XMR" || B.sym === "XMR" ? "30–60 minutes" : "20–40 minutes"}, because it goes through two exchanges and ${A.net} deposits need ${A.conf} to confirm. Merit shows the estimated time before you swap.`,
-        `The private route's fees and spreads are already included in the amount you see. Every quote is valid for a short time; if it expires, simply ask for a new one.`,
+        `A private swap takes longer than a direct one: usually 30–60 minutes, because it goes through two exchanges, ${A.net} deposits need ${A.conf} to confirm, and ${B.net} payouts take ${B.conf}. Merit shows the estimated time before you swap.`,
+        `Merit adds 0%. The rate you see already includes the private route's costs: Houdini says its partners' fees for private swaps average about 2%, plus network fees. So expect to receive somewhat less than the market rate shown above, and compare the exact amount in the swap box before you confirm.`,
       ] },
     ],
+    more: p.slug === "btc-to-xmr" || p.slug === "xmr-to-btc" ? [] : [toX
+        ? { h: "Before you receive XMR", p: [
+            `Use a fresh subaddress (starting with 8) from a Monero wallet you control: Feather Wallet on desktop, Cake Wallet on iOS and Android, or the official Monero GUI from getmonero.org.`,
+            `Send to your own wallet, not an exchange account. Several large exchanges have delisted Monero in some regions, and a deposit to an exchange ties the XMR to your identity there.`,
+            `Incoming XMR stays locked for 10 blocks (about 20 minutes) before you can spend it. That's normal Monero behavior, not a delay in the swap.`,
+          ] }
+        : { h: "Before you send XMR", p: [
+            `Send from your own Monero wallet (Feather, Cake Wallet or the Monero GUI) and keep a little extra XMR for the network fee, which is usually a few cents at most.`,
+            `Your wallet can only send unlocked XMR. Coins you received in the last 10 blocks (about 20 minutes) are still locked and can't be used for the deposit yet.`,
+            `Paste ${ad(other)} for the payout and double-check it: a payout to a wrong address can't be reversed by anyone.`,
+          ] }],
     faq: [
-      [`Can I swap ${A.sym} to ${B.sym} without KYC?`, `Yes. Merit has no sign-up, email or KYC. You only need ${ad(B)} to receive ${B.sym} and a wallet holding ${A.sym}.`],
+      [`Can I swap ${A.sym} to ${B.sym} without KYC?`, `Merit has no sign-up, email or KYC. You only need ${ad(B)} to receive ${B.sym} and a wallet holding ${A.sym}. Houdini's exchange partners screen transactions under their own AML rules and can ask for verification if a deposit is flagged.`],
       [`How does the private swap work?`, `Houdini routes your swap through two separate exchanges. The exchange that receives your ${A.sym} never sees where your ${B.sym} goes, and the one that pays out never sees where it came from.`],
-      [`How long does a ${A.sym} to ${B.sym} swap take?`, `Usually under an hour. ${A.name} deposits need ${A.conf}, and the two exchange hops add some time on top.`],
+      [`Why do I get less than the market rate?`, `Your coins are swapped twice, at two exchanges, and each step has a cost. Houdini says its partners' fees for private swaps average about 2%, already included in the quote. Merit adds nothing on top.`],
+      [`How long does ${an(A.sym)} ${A.sym} to ${B.sym} swap take?`, `Usually 30–60 minutes. ${A.name} deposits need ${A.conf}, and the two exchange hops add some time on top.`],
       [`What is the minimum amount?`, `It depends on the route and changes with the market. Merit shows the current minimum as soon as you enter an amount.`],
       [`What happens if the swap can't complete?`, `Your ${A.sym} is returned to the refund address you entered.`],
+      ...xFaq,
       ...zFaq,
     ],
     related: related.map((s) => { const r = parsePair(s); return { slug: s, label: `${r.from.sym} to ${r.to.sym}` }; }),
