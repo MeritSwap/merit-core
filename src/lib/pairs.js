@@ -1,37 +1,38 @@
 // Coin pair pages (/swap/btc-to-eth): used both in the browser and at build time (vite.config.js).
 // Nothing browser- or React-specific belongs in this file.
 
+// def: the amount a pair page starts with (a few thousand dollars or more, above every route's minimum)
 export const COINS = {
-  btc: { cg: "bitcoin", sym: "BTC", name: "Bitcoin", id: "BTC.BTC", net: "the Bitcoin network", conf: "10–30 minutes (1–2 block confirmations)", addr: "a Bitcoin address (starting with bc1, 1 or 3)",
+  btc: { def: "0.3", cg: "bitcoin", sym: "BTC", name: "Bitcoin", id: "BTC.BTC", net: "the Bitcoin network", conf: "10–30 minutes (1–2 block confirmations)", addr: "a Bitcoin address (starting with bc1, 1 or 3)",
     about: "Bitcoin is the original cryptocurrency and the largest by market value. Merit swaps native BTC on the Bitcoin network — not a wrapped token on another chain." },
-  eth: { cg: "ethereum", sym: "ETH", name: "Ethereum", id: "ETH.ETH", net: "Ethereum mainnet", conf: "about 1–3 minutes", addr: "an Ethereum address (starting with 0x)",
+  eth: { def: "5", cg: "ethereum", sym: "ETH", name: "Ethereum", id: "ETH.ETH", net: "Ethereum mainnet", conf: "about 1–3 minutes", addr: "an Ethereum address (starting with 0x)",
     about: "Ether is the native asset of Ethereum, the largest smart-contract network. Swaps to ETH are paid out on Ethereum mainnet to any 0x address you control." },
-  sol: { cg: "solana", sym: "SOL", name: "Solana", id: "SOL.SOL", net: "Solana", conf: "a few seconds", addr: "a Solana address",
+  sol: { def: "100", cg: "solana", sym: "SOL", name: "Solana", id: "SOL.SOL", net: "Solana", conf: "a few seconds", addr: "a Solana address",
     about: "SOL is the native token of Solana, a fast, low-fee blockchain. Merit delivers native SOL directly to your Solana wallet address." },
-  xrp: { cg: "ripple", sym: "XRP", name: "XRP", id: "XRP.XRP", net: "the XRP Ledger", conf: "a few seconds", addr: "an XRP Ledger address (starting with r)",
+  xrp: { def: "5000", cg: "ripple", sym: "XRP", name: "XRP", id: "XRP.XRP", net: "the XRP Ledger", conf: "a few seconds", addr: "an XRP Ledger address (starting with r)",
     about: "XRP is the native asset of the XRP Ledger, known for settling payments in seconds. Some exchanges require a destination tag; self-custody wallets usually don't." },
-  doge: { cg: "dogecoin", sym: "DOGE", name: "Dogecoin", id: "DOGE.DOGE", net: "the Dogecoin network", conf: "about 5–15 minutes", addr: "a Dogecoin address (starting with D)",
+  doge: { def: "50000", cg: "dogecoin", sym: "DOGE", name: "Dogecoin", id: "DOGE.DOGE", net: "the Dogecoin network", conf: "about 5–15 minutes", addr: "a Dogecoin address (starting with D)",
     about: "Dogecoin is one of the oldest and most traded proof-of-work coins. Merit swaps native DOGE on its own chain, with no wrapping." },
-  ltc: { cg: "litecoin", sym: "LTC", name: "Litecoin", id: "LTC.LTC", net: "the Litecoin network", conf: "about 5–15 minutes", addr: "a Litecoin address (starting with ltc1, L or M)",
+  ltc: { def: "100", cg: "litecoin", sym: "LTC", name: "Litecoin", id: "LTC.LTC", net: "the Litecoin network", conf: "about 5–15 minutes", addr: "a Litecoin address (starting with ltc1, L or M)",
     about: "Litecoin is a long-running Bitcoin-style network with faster blocks and low fees, often used to move value quickly between wallets." },
-  bch: { cg: "bitcoin-cash", sym: "BCH", name: "Bitcoin Cash", id: "BCH.BCH", net: "the Bitcoin Cash network", conf: "about 10–30 minutes", addr: "a Bitcoin Cash address (bitcoincash: or q…)",
+  bch: { def: "20", cg: "bitcoin-cash", sym: "BCH", name: "Bitcoin Cash", id: "BCH.BCH", net: "the Bitcoin Cash network", conf: "about 10–30 minutes", addr: "a Bitcoin Cash address (bitcoincash: or q…)",
     about: "Bitcoin Cash is a Bitcoin fork with larger blocks and low fees. Merit swaps native BCH on its own chain." },
-  bnb: { cg: "binancecoin", sym: "BNB", name: "BNB", id: "BSC.BNB", net: "BNB Chain", conf: "under a minute", addr: "a BNB Chain address (starting with 0x)",
+  bnb: { def: "10", cg: "binancecoin", sym: "BNB", name: "BNB", id: "BSC.BNB", net: "BNB Chain", conf: "under a minute", addr: "a BNB Chain address (starting with 0x)",
     about: "BNB is the native asset of BNB Chain, an EVM network with low fees. Swaps to BNB are paid out on BNB Chain to any 0x address." },
-  avax: { cg: "avalanche-2", sym: "AVAX", name: "Avalanche", id: "AVAX.AVAX", net: "the Avalanche C-Chain", conf: "a few seconds", addr: "an Avalanche C-Chain address (starting with 0x)",
+  avax: { def: "500", cg: "avalanche-2", sym: "AVAX", name: "Avalanche", id: "AVAX.AVAX", net: "the Avalanche C-Chain", conf: "a few seconds", addr: "an Avalanche C-Chain address (starting with 0x)",
     about: "AVAX is the native token of Avalanche's C-Chain, an EVM network with fast finality." },
-  trx: { cg: "tron", sym: "TRX", name: "Tron", id: "TRON.TRX", net: "the Tron network", conf: "about a minute", addr: "a Tron address (starting with T)",
+  trx: { def: "30000", cg: "tron", sym: "TRX", name: "Tron", id: "TRON.TRX", net: "the Tron network", conf: "about a minute", addr: "a Tron address (starting with T)",
     about: "TRX is the native token of Tron, a network widely used for low-cost stablecoin transfers." },
-  atom: { cg: "cosmos", sym: "ATOM", name: "Cosmos", id: "GAIA.ATOM", net: "the Cosmos Hub", conf: "under a minute", addr: "a Cosmos address (starting with cosmos1)",
+  atom: { def: "2000", cg: "cosmos", sym: "ATOM", name: "Cosmos", id: "GAIA.ATOM", net: "the Cosmos Hub", conf: "under a minute", addr: "a Cosmos address (starting with cosmos1)",
     about: "ATOM is the native token of the Cosmos Hub, the center of the interchain ecosystem." },
-  zec: { cg: "zcash", sym: "ZEC", name: "Zcash", id: "ZEC.ZEC", net: "the Zcash network", conf: "about 10–20 minutes", addr: "a Zcash address (shielded u1 or transparent t1)",
+  zec: { def: "20", cg: "zcash", sym: "ZEC", name: "Zcash", id: "ZEC.ZEC", net: "the Zcash network", conf: "about 10–20 minutes", addr: "a Zcash address (shielded u1 or transparent t1)",
     about: "Zcash is a privacy-focused cryptocurrency. Merit can pay out to a shielded (u1) address through NEAR Intents, so the ZEC you receive lands straight in the shielded pool. Transparent (t1) addresses work on every route." },
-  usdt: { cg: "tether", sym: "USDT", name: "Tether", id: "ETH.USDT-0XDAC17F958D2EE523A2206206994597C13D831EC7", net: "Ethereum (ERC-20)", conf: "about 1–3 minutes", addr: "an Ethereum address (starting with 0x)",
+  usdt: { def: "10000", cg: "tether", sym: "USDT", name: "Tether", id: "ETH.USDT-0XDAC17F958D2EE523A2206206994597C13D831EC7", net: "Ethereum (ERC-20)", conf: "about 1–3 minutes", addr: "an Ethereum address (starting with 0x)",
     about: "USDT is the largest US-dollar stablecoin. This page swaps the ERC-20 version on Ethereum; other networks can be picked in the swap." },
-  usdc: { cg: "usd-coin", sym: "USDC", name: "USD Coin", id: "ETH.USDC-0XA0B86991C6218B36C1D19D4A2E9EB0CE3606EB48", net: "Ethereum (ERC-20)", conf: "about 1–3 minutes", addr: "an Ethereum address (starting with 0x)",
+  usdc: { def: "10000", cg: "usd-coin", sym: "USDC", name: "USD Coin", id: "ETH.USDC-0XA0B86991C6218B36C1D19D4A2E9EB0CE3606EB48", net: "Ethereum (ERC-20)", conf: "about 1–3 minutes", addr: "an Ethereum address (starting with 0x)",
     about: "USDC is a fully reserved US-dollar stablecoin issued by Circle. This page swaps the ERC-20 version on Ethereum." },
   // Monero is Private mode only (Houdini): pages with this coin open the swap screen on the Private tab
-  xmr: { cg: "monero", sym: "XMR", name: "Monero", id: "XMR.XMR", priv: true, net: "the Monero network", conf: "about 20 minutes (10 confirmations)", addr: "a Monero address (starting with 4 or 8)",
+  xmr: { def: "20", cg: "monero", sym: "XMR", name: "Monero", id: "XMR.XMR", priv: true, net: "the Monero network", conf: "about 20 minutes (10 confirmations)", addr: "a Monero address (starting with 4 or 8)",
     about: "Monero is the leading privacy coin: amounts, senders and receivers are hidden on its blockchain by default. Merit swaps native XMR through its Private mode, powered by Houdini." },
 };
 
@@ -54,9 +55,9 @@ export function parsePair(slug) {
 // If longer than 60 characters, the short form is used so it isn't cut off in search results
 const fit = (long, short) => (long.length <= 60 ? long : short);
 export const pairTitle = (p) => p.priv
-  ? fit(`Swap ${p.from.sym} to ${p.to.sym} — Private ${p.from.name} to ${p.to.name}, No KYC | Merit`, `Swap ${p.from.sym} to ${p.to.sym} Privately, No KYC | Merit`)
-  : p.to.sym === "ZEC" ? fit(`Swap ${p.from.sym} to ZEC — Shielded u1 Payouts, 0% Added Fee | Merit`, `Swap ${p.from.sym} to ZEC — Shielded Payouts, 0% Added | Merit`)
-  : fit(`Swap ${p.from.sym} to ${p.to.sym} — Best ${p.from.sym}/${p.to.sym} Rate, 0% Added Fee | Merit`, `Swap ${p.from.sym} to ${p.to.sym} — Best Rate, 0% Added Fee | Merit`);
+  ? fit(`Swap ${p.from.sym} to ${p.to.sym} — Private ${p.from.name} to ${p.to.name}, No KYC | MeritSwap`, `Swap ${p.from.sym} to ${p.to.sym} Privately, No KYC | MeritSwap`)
+  : p.to.sym === "ZEC" ? fit(`Swap ${p.from.sym} to ZEC — Shielded u1 Payouts, 0% Added Fee | MeritSwap`, `Swap ${p.from.sym} to ZEC — Shielded Payouts, 0% Added | MeritSwap`)
+  : fit(`Swap ${p.from.sym} to ${p.to.sym} — Best ${p.from.sym}/${p.to.sym} Rate, 0% Added Fee | MeritSwap`, `Swap ${p.from.sym} to ${p.to.sym} — Best Rate, 0% Added Fee | MeritSwap`);
 export const pairDesc = (p) => p.priv
   ? `Swap ${p.from.name} (${p.from.sym}) to ${p.to.name} (${p.to.sym}) privately: Houdini routes it through two separate exchanges. No sign-up, no KYC.`
   : p.to.sym === "ZEC" ? `Swap native ${p.from.name} (${p.from.sym}) to Zcash (ZEC) at the best rate, paid to a shielded u1 or transparent t1 address. 0% added, no account.`
