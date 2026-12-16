@@ -74,7 +74,7 @@ const ALLOWED = {
   midgard: [/^v2\/(pools|actions)$/],
   mayanode: [/^(quote\/swap|vaults\/asgard|inbound_addresses)$/],
   mayamidgard: [/^(pools|actions|mayachain\/inbound_addresses)$/],
-  memoless: [/^(assets|register|preflight)$/],
+  memoless: [/^(assets|register|preflight|health)$/],
   prices: [/^simple\/price$/],
   houdini: [/^v2\/tokens$/, /^v2\/quotes$/, /^v2\/exchanges$/, /^v2\/orders\/[A-Za-z0-9_-]{6,64}$/],
   thornode2: [/^thorchain\/vaults\/asgard$/, /^thorchain\/inbound_addresses$/],
@@ -142,6 +142,24 @@ function isOpen(service, path, body) {
   }
   return false
 }
+// THORChain's wallet-free deposit service sometimes answers prices but fails every new deposit. After MEMOLESS_FAILS
+// server errors within MEMOLESS_WINDOW (in this data center) /api/memoless/health reports it as down, so the swap page
+// pauses that route instead of letting people hit the error. One success clears it. Client errors (4xx) don't count.
+const MEMOLESS_FAILS = 2
+const MEMOLESS_WINDOW = 600
+const memolessKey = (origin) => new Request(`${origin}/__memoless/fails`)
+async function memolessFails(origin) {
+  try { const h = await caches.default.match(memolessKey(origin)); if (h) { const j = await h.json(); return Array.isArray(j) ? j : [] } } catch { /* none */ }
+  return []
+}
+async function memolessRecord(origin, ok) {
+  const key = memolessKey(origin)
+  if (ok) { await caches.default.delete(key).catch(() => {}); return }
+  const now = Date.now()
+  const list = (await memolessFails(origin)).filter((t) => now - t < MEMOLESS_WINDOW * 1000).concat(now).slice(-10)
+  await caches.default.put(key, new Response(JSON.stringify(list), { headers: { 'content-type': 'application/json', 'cache-control': `max-age=${MEMOLESS_WINDOW}` } })).catch(() => {})
+}
+
 const opens = new Map()
 export async function openLimited(request, url) {
   const ip = request.headers.get('cf-connecting-ip') || 'unknown'
@@ -229,6 +247,12 @@ export async function onRequest({ request, env, params, waitUntil }) {
   const path = rest.join('/')
   if (ALLOWED[service] && !ALLOWED[service].some((r) => r.test(path))) return json(404, 'Not found')
   if (service === 'bob' && bobBlocked(request.cf)) return json(451, 'BOB Gateway is not available in your region.')
+  if (service === 'memoless' && path === 'health') {
+    if (request.method !== 'GET') return json(405, 'Method not allowed')
+    const now = Date.now()
+    const recent = (await memolessFails(new URL(request.url).origin)).filter((t) => now - t < MEMOLESS_WINDOW * 1000)
+    return new Response(JSON.stringify({ down: recent.length >= MEMOLESS_FAILS }), { headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } })
+  }
   // Limit orders: the list endpoint (orders of ALL users under our key) is never opened; only the create POST
   if (service === '1click' && path === 'v0/orders' && request.method !== 'POST') return json(404, 'Not found')
   if (service === '1click' && /\/cancel$/.test(path) && request.method !== 'POST') return json(404, 'Not found')
@@ -343,12 +367,16 @@ export async function onRequest({ request, env, params, waitUntil }) {
     used = base
     try {
       // If the verification node doesn't answer, don't keep the user waiting: move to the next address after 8 s
-      const signal = service === 'thornode2' ? AbortSignal.timeout(8000) : undefined
+      // The wallet-free deposit service can hang for a minute when it's failing: give up after 20 s
+      const signal = service === 'thornode2' ? AbortSignal.timeout(8000) : service === 'memoless' && request.method === 'POST' ? AbortSignal.timeout(20000) : undefined
       r = await fetch(base + upPath + (lsOnly ? '' : url.search), { method: request.method, headers, body, signal })
       if (r.status !== 429 && r.status < 500) break
     } catch {
       r = new Response(JSON.stringify({ message: 'Upstream unreachable' }), { status: 502, headers: { 'content-type': 'application/json' } })
     }
+  }
+  if (service === 'memoless' && (path === 'register' || path === 'preflight') && request.method === 'POST' && (r.ok || r.status >= 500)) {
+    waitUntil(memolessRecord(url.origin, r.ok))
   }
   const out = new Headers({ 'content-type': r.headers.get('content-type') || 'application/json' })
   // Which upstream host answered: lets the browser check that its two vault sources really are different operators
