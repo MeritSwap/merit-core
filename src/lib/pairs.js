@@ -62,9 +62,11 @@ export const pairDesc = (p) => p.priv
   ? `Swap ${p.from.name} (${p.from.sym}) to ${p.to.name} (${p.to.sym}) privately: Houdini routes it through two separate exchanges. No sign-up, no KYC.`
   : p.to.sym === "ZEC" ? `Swap native ${p.from.name} (${p.from.sym}) to Zcash (ZEC) at the best rate, paid to a shielded u1 or transparent t1 address. 0% added, no account.`
   : p.from.sym === "ZEC" ? `Swap Zcash (ZEC) to native ${p.to.name} (${p.to.sym}) at the best rate. Send from a shielded or transparent wallet. 0% added, no account.`
-  : `Swap native ${p.from.name} (${p.from.sym}) to ${p.to.name} (${p.to.sym}) at the best rate from THORChain, NEAR Intents, Chainflip and more. 0% added.`;
+  : `Swap native ${p.from.name} (${p.from.sym}) to ${p.to.name} (${p.to.sym}) at the best rate from THORChain, NEAR Intents, RIFT and more. 0% added.`;
 // With the live price on the server (functions/swap/[slug].js): short, so it isn't cut off in search results
-export const pairDescLive = (p, rate) => `1 ${p.from.sym} ≈ ${rate} ${p.to.sym} right now. ` + (p.priv
+// The date shows searchers the rate is current ("1 BTC ≈ 122.4 XMR (16 Dec 2026)")
+const today = () => new Date().toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+export const pairDescLive = (p, rate) => `1 ${p.from.sym} ≈ ${rate} ${p.to.sym} (${today()}). ` + (p.priv
   ? `Swap ${p.from.name} to ${p.to.name} privately through two separate exchanges. No sign-up, no KYC.`
   : p.to.sym === "ZEC"
   ? `Swap native ${p.from.name} to Zcash, paid to a shielded u1 or transparent t1 address. 0% added.`
@@ -75,7 +77,7 @@ export const pairDescLive = (p, rate) => `1 ${p.from.sym} ≈ ${rate} ${p.to.sym
 const EXTRA = {
   "btc-to-eth": [
     { h: "Which routes handle BTC to ETH", p: [
-      "BTC ↔ ETH is one of the deepest cross-chain pairs, so it's where comparing routes pays off most. THORChain, Maya, NEAR Intents, Chainflip and Relay can all quote it, and the best one changes from minute to minute with each route's liquidity and fees.",
+      "BTC ↔ ETH is one of the deepest cross-chain pairs, so it's where comparing routes pays off most. THORChain, Maya, NEAR Intents, RIFT and Relay can all quote it, and the best one changes from minute to minute with each route's liquidity and fees.",
       "For a large swap, THORChain can spread the trade over time (a streaming swap), which lowers price impact. Merit offers this as an option when THORChain is the route.",
     ] },
     { h: "Before you send", p: [
@@ -93,14 +95,14 @@ const EXTRA = {
   ],
   "eth-to-btc": [
     { h: "Which routes handle ETH to BTC", p: [
-      "ETH ↔ BTC is one of the deepest cross-chain pairs. THORChain, Maya, NEAR Intents, Chainflip and Relay can all quote it, so Merit compares them for your exact amount and highlights the best payout.",
+      "ETH ↔ BTC is one of the deepest cross-chain pairs. THORChain, Maya, NEAR Intents, RIFT and Relay can all quote it, so Merit compares them for your exact amount and highlights the best payout.",
       "You'll pay a small Ethereum network fee in ETH when you send, so keep a little extra ETH in the wallet. The BTC payout lands on your Bitcoin address once the route settles; Bitcoin then needs its usual confirmations before most wallets show the coins as final.",
     ] },
     { h: "Bitcoin address types", p: [
       "Native SegWit (bc1q…) and Taproot (bc1p…) addresses work on every route and keep the payout fee low. Older addresses starting with 1 or 3 work too. Merit checks the address format before you continue.",
     ] },
     { h: "Sending ETH from an exchange or a wallet", p: [
-      "Send from a wallet you control when you can. THORChain and Maya refund to the address the ETH came from, which for an exchange withdrawal is the exchange's wallet, not yours. NEAR Intents, Relay and Chainflip refund to the address you enter instead, so if you have to send from an exchange, pick one of those routes in the quote list.",
+      "Send from a wallet you control when you can. THORChain and Maya refund to the address the ETH came from, which for an exchange withdrawal is the exchange's wallet, not yours. NEAR Intents, Relay and RIFT refund to the address you enter instead, so if you have to send from an exchange, pick one of those routes in the quote list.",
     ] },
     { h: "Swapping a large amount of ETH", p: [
       "Price impact grows with the size of a swap. For large amounts THORChain can stream the swap in smaller parts over a few minutes to get a better average price, and Merit can split a swap across two routes when that pays more. The quote shows the expected payout and time for each option before you confirm.",
@@ -112,7 +114,7 @@ const EXTRA = {
   "btc-to-usdt": [
     { h: "Which USDT you receive", p: [
       "This page pays out USDT on Ethereum (ERC-20). In the swap you can pick another network for USDT instead, such as Tron, BNB Chain or Solana; transfers on those networks usually cost far less to move later. Make sure your receiving address matches the network you choose.",
-      "Routes that quote BTC → USDT include THORChain, NEAR Intents, Chainflip, Relay and BOB Gateway, depending on the network. Merit compares whichever ones support your choice.",
+      "Routes that quote BTC → USDT include THORChain, NEAR Intents, RIFT, Relay and BOB Gateway, depending on the network. Merit compares whichever ones support your choice.",
     ] },
     { h: "Picking the USDT network", p: [
       "USDT on Tron is cheap to move and widely accepted by exchanges and payment apps. USDT on Ethereum is the most widely supported in DeFi, but sending it later costs more in network fees. BNB Chain and Solana sit in between. Pick the network where you'll use the USDT, and paste an address from that same network.",
@@ -226,6 +228,311 @@ const EXTRA = {
   ],
 };
 
+// Longer sections for the most searched pairs. Their translations live in ui-strings; a section flagged
+// en: true is left out of translated pages until it is translated.
+const EXTRA_EN = {
+ "btc-to-xmr": [
+  {
+   "h": "How much XMR do I get for 1 BTC?",
+   "p": [
+    "The live rate at the top of this page is what the private route quotes right now for your amount. It already includes the route's costs: Houdini says its partners' fees for private swaps average about 2%, plus the Bitcoin and Monero network fees. MeritSwap adds nothing on top, so the XMR amount in the quote is what you should receive.",
+    "The rate moves with the market, so a quote is only valid for a short time. If it expires before you send, ask for a new one rather than paying an old deposit address."
+   ]
+  },
+  {
+   "h": "Before you send: Bitcoin confirmations and the network fee",
+   "p": [
+    "The private route starts the swap once your Bitcoin deposit is confirmed. A Bitcoin block comes about every 10 minutes, so pick a normal or priority fee in your wallet: a deposit with a very low fee can wait in the mempool for hours.",
+    "Send the exact BTC amount shown, in one transaction, from a wallet you control. Your wallet adds the network fee on top of that amount; don't subtract it from the amount you send."
+   ]
+  },
+  {
+   "h": "Your Monero address: 4, 8 and subaddresses",
+   "p": [
+    "A Monero primary address starts with 4; a subaddress starts with 8. Both work for receiving. A fresh subaddress for each swap is the better choice, because separate payments to different subaddresses can't be grouped together by address.",
+    "Copy the address from your wallet rather than typing it, and check the first and last few characters in the confirm screen. A payout to a wrong address can't be reversed by anyone."
+   ]
+  },
+  {
+   "h": "If a swap cannot complete: how refunds work",
+   "p": [
+    "If the private route can't complete the swap, for example because the deposit arrives after the quote has expired or doesn't match it, it returns the BTC to the Bitcoin refund address you entered. That's why the refund address has to be a Bitcoin address in a wallet you control, not an exchange deposit address.",
+    "Keep the tracking link MeritSwap gives you. It shows each stage of the swap, and if you lose it, Where's my swap finds the swap from your deposit transaction."
+   ]
+  },
+  {
+   "h": "Swap, P2P or atomic swap: three ways to turn BTC into XMR",
+   "p": [
+    "An instant swap like this one is the fastest and simplest: one deposit, one payout, usually done in under an hour. Peer-to-peer markets let you trade with another person directly, but you have to find a counterparty and trust an escrow. BTC–XMR atomic swaps use open-source software so neither side can cheat, with no middleman at all, but they are slower and need both wallets online during the swap.",
+    "If you want no third party involved, atomic swaps are worth a look. If you want XMR in your wallet quickly, an instant private swap is the practical choice."
+   ]
+  },
+  {
+   "h": "BTC to XMR for larger amounts",
+   "p": [
+    "The private route sets a minimum and a maximum per swap, and both move with its partners' liquidity. MeritSwap shows the current minimum as soon as you enter an amount, and the quote tells you if an amount is above what the route can take right now.",
+    "For a large amount, the price you get per BTC can be a little lower than for a small swap, because the exchanges have to fill more of the order. Compare the quote with the market rate before you send, and if you plan to swap a large sum over time, check the rate for each swap rather than assuming it stays the same.",
+    "Larger swaps are also more likely to be reviewed under the exchange partners' anti-money-laundering rules, which can delay a swap or lead to a request for verification. That applies to any amount that their screening flags, not only large ones."
+   ]
+  },
+  {
+   "h": "What Monero hides, and why it matters",
+   "p": [
+    "Monero uses stealth addresses, ring signatures and confidential amounts, so the chain doesn't show who paid whom or how much. On Bitcoin, anyone who knows one of your addresses can see your balance and connect your payments to each other.",
+    "Because no transaction history is visible, every XMR is interchangeable with every other: no coin carries a traceable past that could get it refused. People use it to keep their balance and spending out of public view, and to pay or get paid without exposing their whole history.",
+    "Privacy isn't a way around the law. Rules on privacy coins differ by country, and swaps can be taxable. MeritSwap doesn't give legal or tax advice; check what applies where you live."
+   ]
+  },
+  {
+   "h": "Common mistakes with BTC to XMR",
+   "p": [
+    "Sending from an exchange: some exchanges batch or delay withdrawals, which can push your deposit past the quote's validity. Send from your own wallet.",
+    "Pasting an exchange's Monero deposit address: the XMR then lands in an account tied to your identity, which undoes the point of a private swap. Receive into your own Monero wallet.",
+    "Spending the XMR straight away: incoming Monero stays locked for 10 blocks, about 20 minutes. That's normal and not a problem with the swap."
+   ]
+  }
+ ],
+ "xmr-to-btc": [
+  {
+   "h": "How much BTC do I get for my XMR?",
+   "p": [
+    "The live rate on this page is the private route's current quote for your amount, with its costs already included: Houdini says its partners' fees for private swaps average about 2%, plus the Monero and Bitcoin network fees. MeritSwap adds 0%, so the BTC amount in the quote is what you should receive.",
+    "Quotes are valid for a short time. Monero deposits need about 20 minutes to confirm, so start the swap when you're ready to send."
+   ]
+  },
+  {
+   "h": "Sending XMR: unlocked balance and the network fee",
+   "p": [
+    "Your Monero wallet can only send unlocked XMR. Coins you received in the last 10 blocks, about 20 minutes, are still locked, so wait for them to unlock before you start the swap.",
+    "Send the exact XMR amount shown, in one transaction. The Monero network fee is added by your wallet on top of that amount and is usually a fraction of a cent to a few cents."
+   ]
+  },
+  {
+   "h": "Your Bitcoin address",
+   "p": [
+    "Any standard Bitcoin address works for the payout: native SegWit (bc1q…), Taproot (bc1p…), or older addresses starting with 3 or 1. A fresh address from your own wallet is best, so the BTC you receive isn't grouped with your other coins by address.",
+    "The BTC payout is a normal, public Bitcoin transaction. What the private route breaks is the link between that payout and the XMR you sent."
+   ]
+  },
+  {
+   "h": "If a swap cannot complete: how refunds work",
+   "p": [
+    "If the private route can't complete the swap, it sends the XMR back to the Monero refund address you entered. Use a subaddress from the same wallet you send from.",
+    "The tracking link shows every stage. If you lose it, Where's my swap finds the swap from its details."
+   ]
+  },
+  {
+   "h": "Common mistakes with XMR to BTC",
+   "p": [
+    "Sending from an exchange: exchanges often batch Monero withdrawals, which can delay the deposit past the quote. Send from your own wallet.",
+    "Receiving to an exchange: a BTC payout to an exchange deposit address links the swap to your account there. Receive into your own Bitcoin wallet.",
+    "Splitting the deposit: send the whole amount in one transaction. Two smaller transfers don't match the quote."
+   ]
+  }
+ ],
+ "eth-to-xmr": [
+  {
+   "h": "How much XMR do I get for ETH?",
+   "p": [
+    "The live rate on this page is the private route's current quote, with its costs already included: Houdini says its partners' fees for private swaps average about 2%, plus network fees. MeritSwap adds 0%.",
+    "You also pay a small Ethereum network fee (gas) when you send, in ETH. Keep a little ETH in the wallet beyond the amount you swap."
+   ]
+  },
+  {
+   "h": "Sending ETH: network and gas",
+   "p": [
+    "Send ETH on the network the deposit screen names, usually Ethereum mainnet. ETH on Base or Arbitrum is a different deposit to the route, so don't send from a layer-2 network unless the screen says so.",
+    "Ethereum deposits confirm in a minute or two, so most ETH to XMR swaps finish within 30–60 minutes, most of it in the two exchange hops and Monero's 10-block unlock."
+   ]
+  },
+  {
+   "h": "Common mistakes with ETH to XMR",
+   "p": [
+    "Sending from an exchange that pays through a smart contract can delay or split the deposit. Send from your own wallet when you can.",
+    "Pasting an exchange's Monero deposit address ties the XMR to your account there. Receive into your own Monero wallet, ideally a fresh subaddress starting with 8."
+   ]
+  }
+ ],
+ "usdt-to-xmr": [
+  {
+   "h": "Which USDT can I send?",
+   "p": [
+    "USDT exists on several networks, and each is a different coin to a route. Pick the USDT network your wallet holds in the swap form, and send on exactly the network the deposit screen names. USDT sent on the wrong network can't be swapped and may be hard to recover.",
+    "On Ethereum you pay the network fee in ETH, and on Tron in TRX, so keep a little of that coin in the wallet too."
+   ]
+  },
+  {
+   "h": "Common mistakes with USDT to XMR",
+   "p": [
+    "Sending from an exchange: some exchanges send USDT through a smart contract or batch withdrawals. Send from your own wallet when you can.",
+    "Receiving to an exchange: a Monero payout to an exchange account links it to your identity there. Use a fresh subaddress in your own Monero wallet."
+   ]
+  }
+ ],
+ "ltc-to-xmr": [
+  {
+   "h": "Sending Litecoin",
+   "p": [
+    "A Litecoin block comes about every 2.5 minutes, so LTC deposits confirm faster than Bitcoin. Send the exact amount shown in one transaction from a wallet you control, and use a normal fee so the deposit confirms quickly.",
+    "Send regular LTC, not a token or a wrapped version on another network. If your wallet offers a private (MWEB) Litecoin balance, move the coins to a regular address first unless the deposit screen says otherwise."
+   ]
+  },
+  {
+   "h": "Common mistakes with LTC to XMR",
+   "p": [
+    "Pasting an exchange's Monero address ties the XMR to your account there. Receive into your own Monero wallet.",
+    "Spending the XMR right away: incoming Monero stays locked for 10 blocks, about 20 minutes. That's normal."
+   ]
+  }
+ ],
+ "btc-to-zec": [
+  {
+   "h": "Shielded or transparent: which ZEC address to use",
+   "p": [
+    "Zcash has two kinds of addresses. A unified address starting with u1 receives into the shielded pool, where the amount and the parties aren't visible on-chain. A transparent address starting with t1 works like a Bitcoin address: everything is public.",
+    "Paste a u1 address and MeritSwap routes the swap through NEAR Intents, which pays straight into the shielded pool. Paste a t1 address and every route that supports BTC to ZEC is compared, including THORChain and Maya."
+   ]
+  },
+  {
+   "h": "How much ZEC do I get for 1 BTC?",
+   "p": [
+    "The live rate at the top of this page is the best payout among the routes right now, for your amount. Each route's fees are already included, and MeritSwap adds 0%. With a u1 recipient the comparison narrows to the routes that pay shielded addresses.",
+    "Almost every route sets a minimum payout: if the price moves past it before the swap runs, you're refunded instead of swapped."
+   ]
+  },
+  {
+   "h": "Timing",
+   "p": [
+    "Bitcoin deposits need 1–2 confirmations, usually 10–30 minutes. Zcash blocks come about every 75 seconds, so the ZEC payout lands within minutes once the route swaps."
+   ]
+  },
+  {
+   "h": "Privacy after the swap",
+   "p": [
+    "Your BTC deposit is still a public Bitcoin transaction, and the payout amount and timing can be matched with it. For more privacy, wait a while before spending from the shielded address, and spend in amounts that don't match the swap. Shielded wallets such as Zashi keep ZEC in the shielded pool by default."
+   ]
+  },
+  {
+   "h": "Common mistakes with BTC to ZEC",
+   "p": [
+    "Pasting an exchange's ZEC address: many exchanges only accept transparent deposits and tie them to your account. Receive into your own Zcash wallet.",
+    "Sending from an exchange on THORChain or Maya: those routes refund to the address the BTC came from. Send from your own wallet, or pick NEAR Intents, which refunds to the address you enter."
+   ]
+  }
+ ],
+ "btc-to-sol": [
+  {
+   "h": "Which routes handle BTC to SOL",
+   "p": [
+    "THORChain, NEAR Intents, RIFT and Relay can quote BTC to SOL, depending on the amount and the market. MeritSwap asks each of them for your exact amount and highlights the best payout. You receive native SOL on Solana, not a wrapped token."
+   ]
+  },
+  {
+   "h": "Your Solana address",
+   "p": [
+    "A Solana address is 32 to 44 characters of letters and numbers, for example from Phantom, Solflare or Backpack. You don't need any SOL in the wallet to receive the payout.",
+    "Copy the address from your wallet and check the first and last characters in the confirm screen. A payout to a wrong address can't be reversed."
+   ]
+  },
+  {
+   "h": "Timing",
+   "p": [
+    "Bitcoin deposits need 1–2 confirmations, usually 10–30 minutes. Solana settles in seconds, so the SOL arrives shortly after the route swaps."
+   ]
+  },
+  {
+   "h": "Common mistakes with BTC to SOL",
+   "p": [
+    "Sending from an exchange on THORChain: it refunds to the address the BTC came from, which is the exchange's wallet. Send from your own wallet, or pick a route that asks for a refund address.",
+    "Using a low Bitcoin fee: a deposit that sits unconfirmed can outlast the quote. Use a normal or priority fee."
+   ]
+  }
+ ],
+ "xrp-to-btc": [
+  {
+   "h": "Which routes handle XRP to BTC",
+   "p": [
+    "THORChain and NEAR Intents can quote XRP to BTC, depending on the amount. MeritSwap compares them for your exact amount and highlights the best payout, in native BTC on Bitcoin."
+   ]
+  },
+  {
+   "h": "The XRP reserve",
+   "p": [
+    "Every XRP Ledger account keeps a small reserve that can't be sent. If you try to swap your whole balance, your wallet won't send it. Leave the reserve in place and swap what's above it.",
+    "On THORChain's wallet-free route the deposit amount carries a reference in its last digits, so send exactly the amount shown, for example 100.0008 XRP. Many exchanges can't send an amount like that, so use your own wallet."
+   ]
+  },
+  {
+   "h": "Destination tags and memos",
+   "p": [
+    "If the deposit screen shows a memo or destination tag, include it exactly as shown. Without it, the route can't match your deposit to your swap. If the screen shows no memo, don't add one."
+   ]
+  },
+  {
+   "h": "Common mistakes with XRP to BTC",
+   "p": [
+    "Sending from an exchange on THORChain: refunds go back to the address the XRP came from, which is the exchange's account. Send from your own wallet, or pick NEAR Intents, which refunds to the address you enter.",
+    "Sending a rounded amount: on the wallet-free route, 100 XRP is not the same as 100.0008 XRP. Send exactly what the screen shows."
+   ]
+  }
+ ],
+ "btc-to-eth": [
+  {
+   "h": "How much ETH do I get for 1 BTC?",
+   "p": [
+    "The live rate on this page is the best payout among the routes for your amount, with each route's fees already included. MeritSwap adds 0%. For larger amounts, price impact grows, so the rate per BTC can be slightly lower than for a small swap."
+   ]
+  },
+  {
+   "h": "Common mistakes with BTC to ETH",
+   "p": [
+    "Pasting an exchange's ETH deposit address that needs a memo or works only for ERC-20 tokens: use your own Ethereum wallet address.",
+    "Choosing the wrong network: ETH on Ethereum, Base and Arbitrum are different payouts. Pick the network where you want to use the ETH.",
+    "Using a low Bitcoin fee: a deposit that sits unconfirmed can outlast the quote. Use a normal or priority fee."
+   ]
+  }
+ ],
+ "eth-to-btc": [
+  {
+   "h": "How much BTC do I get for ETH?",
+   "p": [
+    "The live rate on this page is the best payout among the routes for your amount, with each route's fees already included. MeritSwap adds 0%. The Ethereum gas for your deposit is paid separately, in ETH, by your wallet."
+   ]
+  },
+  {
+   "h": "Your Bitcoin address",
+   "p": [
+    "Any standard Bitcoin address works: native SegWit (bc1q…), Taproot (bc1p…) or older addresses starting with 3 or 1. A fresh address from your own wallet is best.",
+    "Bitcoin payouts need their usual confirmations before your wallet shows them as final, usually 10–30 minutes."
+   ]
+  },
+  {
+   "h": "Common mistakes with ETH to BTC",
+   "p": [
+    "Sending ETH from a layer-2 network when the deposit screen names Ethereum mainnet, or the other way round. Send on exactly the network shown.",
+    "Sending from an exchange on THORChain or Maya: refunds go back to the exchange's wallet. Send from your own wallet, or pick a route that asks for a refund address."
+   ]
+  }
+ ],
+ "btc-to-usdt": [
+  {
+   "h": "Which USDT will I receive?",
+   "p": [
+    "USDT exists on several networks: Ethereum, Tron, BNB Chain, Solana, Arbitrum and more. Each is a different payout. Pick the network your wallet or the place you'll use the USDT supports, and paste an address on that network.",
+    "Fees and routes differ by network. MeritSwap compares the routes that support your choice for your exact amount."
+   ]
+  },
+  {
+   "h": "Common mistakes with BTC to USDT",
+   "p": [
+    "Pasting an address from a different network: a Tron address for USDT on Ethereum, for example, won't work. MeritSwap checks the format before you continue.",
+    "Using a low Bitcoin fee: a deposit that sits unconfirmed can outlast the quote. Use a normal or priority fee."
+   ]
+  }
+ ]
+};
+for (const [k, v] of Object.entries(EXTRA_EN)) EXTRA[k] = [...(EXTRA[k] || []), ...v];
+
 // Page content: headings, paragraphs, FAQ and related pairs (both prerendered into HTML and shown in React)
 export function pairContent(p) {
   const A = p.from, B = p.to;
@@ -252,7 +559,7 @@ export function pairContent(p) {
       [`Do I need an account to swap ${A.sym} to ${B.sym}?`, `No. There is no sign-up, email or KYC on Merit. You only need ${B.addr} to receive ${B.sym} and a self-custody wallet holding ${A.sym}.`],
       [`Which route gives the best ${A.sym} to ${B.sym} rate?`, `It changes all the time. Merit checks every available route for your exact amount in real time and highlights the best price at that moment.`],
       [`Is it a native swap?`, `Yes. You send native ${A.sym} on ${A.net} and receive native ${B.sym} on ${B.net} — no wrapped tokens to unwind.`],
-      [`What happens if the swap can't complete?`, `The route refunds your ${A.sym}: THORChain and Maya return it to the address you sent from, while NEAR Intents, Relay, Chainflip, BOB Gateway, Layerswap and Rift return it to the refund address you entered.`],
+      [`What happens if the swap can't complete?`, `The route refunds your ${A.sym}: THORChain and Maya return it to the address you sent from, while NEAR Intents, Relay, BOB Gateway, Layerswap and RIFT return it to the refund address you entered.`],
       ...(B.sym === "ZEC" ? [[`Can I receive shielded ZEC?`, `Yes. Paste a shielded Zcash address (starting with u1) and Merit routes the swap through NEAR Intents, which pays out straight into the shielded pool. Your ${A.sym} deposit is still public on ${A.net}, and the payout amount and timing can be matched with it, so for extra privacy wait a while before spending from that address.`]] : []),
       ...(A.sym === "ZEC" ? [[`Can I send from a shielded wallet?`, `Yes, on the NEAR Intents route: send to the one-time deposit address from your shielded wallet and enter a refund address (a shielded u1 address works). THORChain and Maya refund to the address you sent from, which a shielded sender doesn't have, so use NEAR Intents for shielded deposits.`]] : []),
     ],
@@ -329,13 +636,21 @@ export function pairStaticHtml(p) {
 export const pairHub = (p) => (p.a === "xmr" || p.b === "xmr" ? ["monero", "Monero"] : p.a === "zec" || p.b === "zec" ? ["zcash", "Zcash"] : null);
 
 // Structured data for the FAQ (can appear as Q&A in Google)
+// The pair's step-by-step section as schema.org HowTo (search engines can show the steps); tr translates each string
+export function howTo(c, tr) {
+  const s = [...(c.sections || []), ...(c.extra || [])].find((x) => Array.isArray(x.list) && x.list.length >= 2);
+  if (!s) return [];
+  return [{ "@type": "HowTo", name: tr(s.h), step: s.list.map((t, i) => ({ "@type": "HowToStep", position: i + 1, text: tr(t) })) }];
+}
+
 export function pairJsonLd(p) {
   const c = pairContent(p);
   const site = "https://meritswap.com", hb = pairHub(p);
-  const crumbs = [["Merit", site], ["Swap pairs", `${site}/pairs`], ...(hb ? [[hb[1], `${site}/${hb[0]}`]] : []), [`${p.from.sym} to ${p.to.sym}`, `${site}/swap/${p.slug}`]];
+  const crumbs = [["MeritSwap", site], ["Swap pairs", `${site}/pairs`], ...(hb ? [[hb[1], `${site}/${hb[0]}`]] : []), [`${p.from.sym} to ${p.to.sym}`, `${site}/swap/${p.slug}`]];
   return JSON.stringify({ "@context": "https://schema.org", "@graph": [
     { "@type": "FAQPage", mainEntity: c.faq.map(([q, a]) => ({ "@type": "Question", name: q, acceptedAnswer: { "@type": "Answer", text: a } })) },
     { "@type": "BreadcrumbList", itemListElement: crumbs.map(([name, item], i) => ({ "@type": "ListItem", position: i + 1, name, item })) },
+    ...howTo(c, (x) => x),
   ] });
 }
 
@@ -359,6 +674,6 @@ export function pairGroups() {
 }
 export function pairsStaticHtml() {
   const e = (t) => String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-  return `<main class="pair-static"><h1>Crypto swap pairs</h1><p>Swap native coins across chains. Every pair compares THORChain, Maya, NEAR Intents, Chainflip, Relay, BOB Gateway, Layerswap and Rift live, with 0% added fee. Monero (XMR) pairs use Private mode, powered by Houdini.</p><p>Guides by coin: <a href="/monero">Monero (XMR) swaps</a> · <a href="/zcash">Zcash (ZEC) swaps</a></p>`
+  return `<main class="pair-static"><h1>Crypto swap pairs</h1><p>Swap native coins across chains. Every pair compares THORChain, Maya, NEAR Intents, RIFT, Relay, BOB Gateway and Layerswap live, with 0% added fee. Monero (XMR) pairs use Private mode, powered by Houdini.</p><p>Guides by coin: <a href="/monero">Monero (XMR) swaps</a> · <a href="/zcash">Zcash (ZEC) swaps</a></p>`
     + pairGroups().map((g) => `<h2>Swap ${e(g.coin.name)} (${e(g.coin.sym)})</h2><ul>${g.pairs.map((p) => `<li><a href="/swap/${p.slug}">Swap ${e(p.from.sym)} to ${e(p.to.sym)}</a></li>`).join("")}</ul>`).join("") + `</main>`;
 }
