@@ -361,7 +361,8 @@ export async function onRequest({ request, env, params, waitUntil }) {
     if (hit) return hit
   }
 
-  // Try in order: on quota (429) or server error (5xx), move to the fallback address
+  // Try in order: on quota (429) or server error (5xx), move to the fallback address.
+  // The CoinGecko key can also be refused with 401/403 (monthly cap reached): then fall back to keyless GeckoTerminal.
   let r, used = ''
   for (const base of gtBases || bases) {
     used = base
@@ -370,7 +371,7 @@ export async function onRequest({ request, env, params, waitUntil }) {
       // The wallet-free deposit service can hang for a minute when it's failing: give up after 20 s
       const signal = service === 'thornode2' ? AbortSignal.timeout(8000) : service === 'memoless' && request.method === 'POST' ? AbortSignal.timeout(20000) : undefined
       r = await fetch(base + upPath + (lsOnly ? '' : url.search), { method: request.method, headers, body, signal })
-      if (r.status !== 429 && r.status < 500) break
+      if (r.status !== 429 && r.status < 500 && !(gtBases && base === gtBases[0] && (r.status === 401 || r.status === 403))) break
     } catch {
       r = new Response(JSON.stringify({ message: 'Upstream unreachable' }), { status: 502, headers: { 'content-type': 'application/json' } })
     }
