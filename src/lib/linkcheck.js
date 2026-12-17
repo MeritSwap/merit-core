@@ -31,8 +31,11 @@ export async function verifyLink(ch) {
     if (src === "rift") return await riftOrder(ch);
     if (src === "chainflip") return await chainflipChannel(ch);
     if (src === "thorchain") return await thorReference(ch);
-    // Relay and BOB Gateway don't show a request's recipient before it is paid
-    return null;
+    // Relay and BOB Gateway don't show a request's recipient before it is paid: Merit's server sealed the deposit
+    // address to its recipient when the swap was opened, and the seal must match
+    if (src === "relay" || src === "bob") return await sealCheck(ch, src);
+    // Any other route (Maya is wallet-only) never shows a deposit address to pay: such a link is not real
+    return false;
   } catch { return null; }
 }
 
@@ -101,6 +104,18 @@ async function riftOrder(ch) {
   return refundOk(j.refund_address, ch.refundAddr);
 }
 
+// Relay, BOB Gateway: the seal Merit's server made when the route opened this deposit address must cover exactly the
+// addresses this link shows. A link without a seal, or with one that doesn't match, is not shown as payable.
+async function sealCheck(ch, route) {
+  if (typeof ch.seal !== "string" || !/^[A-Za-z0-9_-]{24}$/.test(ch.seal)) return false;
+  const { ok, j } = await read(CONFIG.SEAL_API, {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ r: route, a: String(ch.address), d: String(ch.dest), f: String(ch.refundAddr || ""), z: ch.seal }),
+  });
+  if (!ok || typeof j?.ok !== "boolean") return null;
+  return j.ok;
+}
+
 async function chainflipChannel(ch) {
   if (!ch.id) return false;
   const { cfChannelStatus } = await import("./chainflip");
@@ -117,7 +132,8 @@ async function chainflipChannel(ch) {
 // THORChain wallet-free: the reference saved in the link is looked up again. The registered memo must pay the
 // link's recipient and the vault address must match. Older links have no reference and can't be checked.
 async function thorReference(ch) {
-  if (!ch.reference || !ch.from?.id) return null;
+  // Every wallet-free deposit Merit opens carries its reference: a link without one can't be a real one
+  if (!ch.reference || !ch.from?.id) return false;
   const { status, ok, j } = await read(`${CONFIG.MEMOLESS}/preflight`, {
     method: "POST", headers: { "content-type": "application/json", "x-client-id": CONFIG.CLIENT_ID },
     body: JSON.stringify({ asset: ch.from.id, reference: String(ch.reference), amount: String(ch.amount) }),

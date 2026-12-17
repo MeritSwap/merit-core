@@ -12,8 +12,8 @@ const ZERO = "0x0000000000000000000000000000000000000000";
 // If BOB's firewall blocks the proxy (403), this session goes to BOB directly from the browser.
 // 451: BOB is closed in the user's country (BOB's rule) — then no path is tried and the route is hidden.
 let viaProxy = true;
-async function call(path, body) {
-  const opts = body ? { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) } : undefined;
+async function call(path, body, extra = {}) {
+  const opts = body ? { method: "POST", headers: { "content-type": "application/json", ...extra }, body: JSON.stringify(body) } : undefined;
   let r = null;
   if (viaProxy) {
     try { r = await fetch(`${PROXY}/${path}`, opts); } catch { r = null; }
@@ -168,7 +168,9 @@ export async function bobOpen({ from, to, amount, dest, refundAddr, slippageBps,
   if (String(o.inputAmount?.amount) !== sats(amount)) throw new Error("Security check failed: the quote amount doesn't match. Nothing was sent.");
   checkAffiliates(o, appFee, amount);
   let order;
-  try { order = await call("v4/create-order", { onramp: o }); } catch (e) { throw friendly(e); }
+  // The proxy's mark on this quote (merit_q) lets it seal the order's deposit address to the quote's recipient
+  const mark = typeof q?.merit_q === "string" && /^[A-Za-z0-9_-]{24}$/.test(q.merit_q) ? { "x-merit-q": q.merit_q } : {};
+  try { order = await call("v4/create-order", { onramp: o }, mark); } catch (e) { throw friendly(e); }
   // API field names are snake_case (order_id, op_return_data); the SDK converts them to camelCase
   const raw = order?.onramp || {};
   const r = { address: raw.address, orderId: raw.order_id || raw.orderId, opReturnData: raw.op_return_data ?? raw.opReturnData };
@@ -183,6 +185,8 @@ export async function bobOpen({ from, to, amount, dest, refundAddr, slippageBps,
     id: r.orderId,
     // Merit's open tag for this order (from the proxy): lets the server count the swap as opened here
     ...(typeof order?.merit_open === "string" && /^[A-Za-z0-9_-]{24}$/.test(order.merit_open) ? { openTag: order.merit_open } : {}),
+    // Merit's seal for this deposit address: lets a tracking link opened elsewhere be checked
+    ...(typeof order?.merit_seal === "string" && /^[A-Za-z0-9_-]{24}$/.test(order.merit_seal) ? { seal: order.merit_seal } : {}),
     address: r.address,
     amount: String(amount),
     qr,

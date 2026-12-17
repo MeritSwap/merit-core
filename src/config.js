@@ -19,6 +19,7 @@ export const CONFIG = {
   BOB_API: "/api/bob",         // BOB Gateway (key added in the proxy if set)
   LAYERSWAP_API: "/api/layerswap", // Layerswap (key added in the proxy: LAYERSWAP_API_KEY)
   RIFT_API: "/api/rift", // Rift (key added in the proxy: RIFT_API_KEY)
+  SEAL_API: "/api/seal", // Checks a tracking link's seal (functions/api/seal.js)
   CLIENT_ID: "meritswap",
   // WalletConnect (Reown) project id: a public value, not a secret.
   // At cloud.reown.com, remember to add the site's domain (and localhost for development) to the project.

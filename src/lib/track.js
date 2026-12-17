@@ -18,6 +18,8 @@ export function encodeTrack(ch) {
     g: ch.reference || undefined,
     // Open tag from Merit's server (BOB Gateway orders): proves the order was opened through Merit
     x: ch.openTag || undefined,
+    // Seal from Merit's server (Relay, BOB Gateway): binds the deposit address to its recipient (linkcheck.js)
+    z: ch.seal || undefined,
   };
   const bytes = new TextEncoder().encode(JSON.stringify(o));
   let bin = ""; bytes.forEach((b) => { bin += String.fromCharCode(b); });
@@ -36,6 +38,7 @@ export function decodeTrack(str) {
       fromLink: true,
       ...(o.g ? { reference: String(o.g) } : {}),
       ...(typeof o.x === "string" ? { openTag: o.x } : {}),
+      ...(typeof o.z === "string" ? { seal: o.z } : {}),
       ...(o.w ? { wallet: true, hash: o.h || "" } : {}),
       ...(o.k === "limit" ? { kind: "limit", limit: { price: Number(o.l?.p) || 0, orderExpiresAt: Number(o.l?.x) || 0 } } : {}),
     };

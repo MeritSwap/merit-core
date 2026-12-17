@@ -80,6 +80,12 @@ describe('Relay deposit address', () => {
   });
   const open = (slippageBps = 100) => relayOpen({ from: { chain: 'BTC', symbol: 'BTC' }, to: { chain: 'ETH', symbol: 'ETH' }, amount: '0.01', dest: EVM, refundAddr: BC1, slippageBps });
   test('right answer passes', async () => { stub(quote()); await expect(open()).resolves.toMatchObject({ address: 'bc1qdeposit', amount: '0.01' }); });
+  test('Merit\'s seal from the proxy is kept with the deposit (and nothing else is)', async () => {
+    stub({ ...quote(), merit_seal: 'S'.repeat(24) });
+    await expect(open()).resolves.toMatchObject({ seal: 'S'.repeat(24) });
+    stub({ ...quote(), merit_seal: '<script>' });
+    expect((await open()).seal).toBeUndefined();
+  });
   test('the user\'s max slippage is sent to Relay', async () => { stub(quote()); await open(100); expect(sent.slippageTolerance).toBe('100'); });
   test('no max slippage fails closed', async () => { stub(quote()); await expect(open(null)).rejects.toThrow(/slippage/); });
   test('a minimum below the max slippage is blocked', async () => {

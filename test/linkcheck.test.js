@@ -26,10 +26,24 @@ describe('verifyLink', () => {
   });
   test('NEAR: the real swap is confirmed', async () => { stub([tokens, nearSt(DEST)]); expect(await verifyLink(link())).toBe(true); });
   test('NEAR: no answer is not a confirmation', async () => { stub([tokens]); expect(await verifyLink(link())).toBe(null); });
-  test('Relay and BOB can\'t be confirmed', async () => {
+  test('Relay and BOB: a link without Merit\'s seal is not real', async () => {
     stub([]);
-    expect(await verifyLink(link({ source: 'relay' }))).toBe(null);
-    expect(await verifyLink(link({ source: 'bob' }))).toBe(null);
+    expect(await verifyLink(link({ source: 'relay' }))).toBe(false);
+    expect(await verifyLink(link({ source: 'bob' }))).toBe(false);
+    expect(await verifyLink(link({ source: 'relay', seal: 'too-short' }))).toBe(false);
+  });
+  test('Relay and BOB: the server decides whether the seal covers these addresses', async () => {
+    const seal = 'A'.repeat(24);
+    stub([[/\/api\/seal$/, 200, { ok: true }]]);
+    expect(await verifyLink(link({ source: 'relay', seal }))).toBe(true);
+    stub([[/\/api\/seal$/, 200, { ok: false }]]);
+    expect(await verifyLink(link({ source: 'bob', seal }))).toBe(false);
+    stub([]);
+    expect(await verifyLink(link({ source: 'relay', seal }))).toBe(null);
+  });
+  test('a route that never shows a deposit address to pay (Maya) is not real', async () => {
+    stub([]);
+    expect(await verifyLink(link({ source: 'maya' }))).toBe(false);
   });
   test('Houdini: order must pay the link\'s recipient', async () => {
     stub([[/orders\/abcdef12/, 200, { depositAddress: DEP, receiverAddress: EVIL }]]);
@@ -56,7 +70,7 @@ describe('verifyLink', () => {
     expect(await verifyLink(th())).toBe(true);
     stub([[/preflight/, 200, { data: { inbound_address: 'bc1qother', memo: `=:ETH.ETH:${DEST}:0` } }]]);
     expect(await verifyLink(th())).toBe(false);
-    expect(await verifyLink(th({ reference: undefined }))).toBe(null);
+    expect(await verifyLink(th({ reference: undefined }))).toBe(false);
   });
   test('NEAR: a refund address that isn\'t the link\'s is fake, and a link must name it', async () => {
     stub([tokens, nearSt(DEST)]);

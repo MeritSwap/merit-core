@@ -4,7 +4,7 @@
 // they never reach the browser.
 
 import { isInternal } from '../_shared/internal-mark.js'
-import { openTag } from '../_shared/short.js'
+import { openTag, sealOf, bobQuoteMark, bobQuoteOk } from '../_shared/short.js'
 
 // Ordered address list per service: if the first returns 429/5xx, the next is tried.
 // THORChain's own official endpoints back up Liquify (Liquify applies a daily per-IP quota, and since
@@ -379,7 +379,10 @@ export async function onRequest({ request, env, params, waitUntil }) {
   if (service === 'memoless' && (path === 'register' || path === 'preflight') && request.method === 'POST' && (r.ok || r.status >= 500)) {
     waitUntil(memolessRecord(url.origin, r.ok))
   }
-  const out = new Headers({ 'content-type': r.headers.get('content-type') || 'application/json' })
+  // Every route answers JSON. Anything else (an HTML error page from a gateway, say) goes out as plain text, so an
+  // upstream page can never run as a page on meritswap.com
+  const upType = r.headers.get('content-type') || 'application/json'
+  const out = new Headers({ 'content-type': /json/i.test(upType) ? upType : 'text/plain; charset=utf-8' })
   // Which upstream host answered: lets the browser check that its two vault sources really are different operators
   try { out.set('x-upstream', new URL(used).host) } catch { /* no upstream */ }
   out.set('cache-control', ttl && r.ok ? `public, max-age=${ttl}` : 'no-store')
@@ -389,11 +392,39 @@ export async function onRequest({ request, env, params, waitUntil }) {
     if (j?.data?.id) j.meta = { ...(j.meta || {}), meritCancel: await cancelToken(env, String(j.data.id)) }
     return new Response(JSON.stringify(j), { status: r.status, headers: out })
   }
-  // A newly created BOB Gateway order: add the open tag, so the swap record can prove the order was opened through Merit
+  // A newly created BOB Gateway order: add the open tag, so the swap record can prove the order was opened through Merit.
+  // If it was opened with a quote BOB really gave (marked below), also seal its deposit address to that quote's recipient.
   if (service === 'bob' && path === 'v4/create-order' && request.method === 'POST' && r.ok) {
     const j = await r.json().catch(() => null)
-    const id = j?.onramp?.order_id || j?.onramp?.orderId
-    if (j && id) j.merit_open = await openTag(env, 'bob', String(id))
+    if (!j) return json(502, 'BOB Gateway returned an unreadable order.')
+    const id = j.onramp?.order_id || j.onramp?.orderId
+    if (id) j.merit_open = await openTag(env, 'bob', String(id))
+    let sent = null
+    try { sent = JSON.parse(new TextDecoder().decode(body))?.onramp } catch { sent = null }
+    const dep = j.onramp?.address
+    if (sent && typeof sent.recipient === 'string' && typeof dep === 'string' && dep && await bobQuoteOk(env, sent, request.headers.get('x-merit-q') || '')) {
+      j.merit_seal = await sealOf(env, 'bob', dep, sent.recipient, '')
+    }
+    return new Response(JSON.stringify(j), { status: r.status, headers: out })
+  }
+  // A BOB Gateway quote: marked, so the order opened with it can be sealed (see above)
+  if (service === 'bob' && path === 'v4/get-quote' && request.method === 'GET' && r.ok) {
+    const j = await r.json().catch(() => null)
+    if (!j) return json(502, 'BOB Gateway returned an unreadable quote.')
+    if (j.onramp && typeof j.onramp === 'object') j.merit_q = await bobQuoteMark(env, j.onramp)
+    return new Response(JSON.stringify(j), { status: r.status, headers: out })
+  }
+  // A Relay quote with a deposit address: seal the address to the recipient Relay reports and the refund address it
+  // was asked for, so a tracking link can't show a different recipient (see sealOf)
+  if (service === 'relay' && path === 'quote/v2' && request.method === 'POST' && r.ok) {
+    const j = await r.json().catch(() => null)
+    if (!j) return json(502, 'Relay returned an unreadable quote.')
+    const d = (Array.isArray(j.steps) ? j.steps : []).find((x) => x?.depositAddress)?.depositAddress
+    const dep = typeof d === 'string' ? d : d?.address
+    let refund = ''
+    try { refund = String(JSON.parse(new TextDecoder().decode(body))?.refundTo ?? '') } catch { refund = '' }
+    const rec = j.details?.recipient
+    if (typeof dep === 'string' && dep && typeof rec === 'string' && rec) j.merit_seal = await sealOf(env, 'relay', dep, rec, refund)
     return new Response(JSON.stringify(j), { status: r.status, headers: out })
   }
   // A newly created Rift order: add the open tag, so the swap record can prove the order was opened through Merit

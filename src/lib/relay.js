@@ -209,6 +209,8 @@ export async function relayOpen({ from, to, amount, dest, refundAddr, gas, appFe
     gasTopup: gasOf(q.details),
     id: q.requestId || address,
     address,
+    // Merit's seal for this deposit address (from the proxy): lets a tracking link opened elsewhere be checked
+    ...(typeof q.merit_seal === "string" && /^[A-Za-z0-9_-]{24}$/.test(q.merit_seal) ? { seal: q.merit_seal } : {}),
     amount: String(d.currencyIn.amountFormatted),
     qr,
     // The price changes over time; shown to the user for at most 30 min

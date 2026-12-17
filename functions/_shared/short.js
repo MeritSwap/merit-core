@@ -21,7 +21,11 @@ export function parseTrack(str) {
     const bin = atob(b64 + '==='.slice((b64.length + 3) % 4))
     const o = JSON.parse(new TextDecoder().decode(Uint8Array.from(bin, (c) => c.charCodeAt(0))))
     const okStr = (v, n) => typeof v === 'string' && v.length > 0 && v.length <= n
-    if (o.v !== 1 || !okStr(o.a, 200) || !okStr(o.d, 200) || !o.f?.id || !o.t?.id) return null
+    // Deposit address (or a wallet swap's transaction id) and recipient: only the characters addresses are made of
+    // (letters, digits and . _ - : for NEAR accounts and bitcoincash: addresses), so no markup can be stored
+    const okAddr = (v) => okStr(v, 200) && /^[A-Za-z0-9._:-]+$/.test(v)
+    if (o.v !== 1 || !okAddr(o.a) || !okAddr(o.d) || !o.f?.id || !o.t?.id) return null
+    if (o.r != null && o.r !== '' && !okAddr(o.r)) return null
     if (!['thorchain', 'near', 'relay', 'maya', 'chainflip', 'houdini', 'bob', 'layerswap', 'rift'].includes(o.s || 'thorchain')) return null
     return o
   } catch { return null }
@@ -145,6 +149,47 @@ async function openTagOk(env, route, id, tag) {
   for (let i = 0; i < want.length; i++) d |= want.charCodeAt(i) ^ tag.charCodeAt(i)
   return d === 0
 }
+// Seal: an HMAC the proxy adds when a route opens a deposit address (Relay, BOB Gateway), binding the deposit address
+// to the recipient (and refund address) the route itself reported. A tracking link opened in another browser is only
+// shown as payable if its seal matches the addresses it shows (POST /api/seal), so a link whose recipient was changed
+// to look like the reader's own address is refused. Addresses are compared in one canonical form: EVM and bech32
+// addresses are case-insensitive, every other format (base58 etc.) is compared exactly.
+export const SEAL_ROUTES = ['relay', 'bob']
+export function canonAddr(a) {
+  const s = String(a ?? '').trim()
+  if (/^0x[0-9a-f]{40}$/i.test(s)) return s.toLowerCase()
+  if (/^[a-z]{1,15}1[02-9ac-hj-np-z]{6,}$/i.test(s) && (s === s.toLowerCase() || s === s.toUpperCase())) return s.toLowerCase()
+  return s
+}
+const b64tag = (sig) => btoa(String.fromCharCode(...sig.slice(0, 18))).replace(/\+/g, '-').replace(/\//g, '_')
+async function hmacTag(env, label, msg) {
+  const secret = trackKey(env)
+  if (!secret) return ''
+  const k = await crypto.subtle.importKey('raw', new TextEncoder().encode(`${label}:${secret}`), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign'])
+  return b64tag(new Uint8Array(await crypto.subtle.sign('HMAC', k, new TextEncoder().encode(msg))))
+}
+const sameTag = (want, tag) => {
+  if (!want || typeof tag !== 'string' || tag.length !== want.length) return false
+  let d = 0
+  for (let i = 0; i < want.length; i++) d |= want.charCodeAt(i) ^ tag.charCodeAt(i)
+  return d === 0
+}
+// BOB Gateway's refund address sits inside its signed quote data, which Merit can't read: its seal covers the
+// deposit address and the recipient only
+const sealMsg = (route, address, dest, refund) => `${route}|${canonAddr(address)}|${canonAddr(dest)}|${route === 'bob' ? '' : canonAddr(refund)}`
+export async function sealOf(env, route, address, dest, refund) {
+  if (!SEAL_ROUTES.includes(route) || !address || !dest) return ''
+  return hmacTag(env, 'seal', sealMsg(route, address, dest, refund))
+}
+export async function sealOk(env, route, address, dest, refund, tag) {
+  if (!SEAL_ROUTES.includes(route) || !address || !dest) return false
+  return sameTag(await hmacTag(env, 'seal', sealMsg(route, address, dest, refund)), tag)
+}
+// BOB Gateway quote mark: the proxy marks each quote BOB returns, so an order is only sealed when it is opened with a
+// quote BOB really gave (its recipient is then BOB's own, not one typed into the request)
+export const bobQuoteMark = (env, onramp) => hmacTag(env, 'bobq', JSON.stringify(onramp))
+export async function bobQuoteOk(env, onramp, tag) { return sameTag(await bobQuoteMark(env, onramp), tag) }
+
 export async function verifyDone(o, env, created = 0) {
   const s = o.s || 'thorchain', floor = created ? created - 15 * 60_000 : 0, since = Math.max(Number(o.c) || 0, floor)
   const fresh = (t) => !floor || !t || t >= floor
