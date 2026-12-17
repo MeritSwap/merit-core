@@ -6,7 +6,7 @@ import { qrDataUrl } from "./qr";
 // and Layerswap pays the recipient on the destination chain from its own liquidity. Requests go through the /api/layerswap proxy
 // (the key is added there). Tested live (2026-12-03): with a deposit address only moving the same asset across chains
 // works (BTC ⇄ WBTC, ETH between L2s, USDC/USDT across chains). Swaps like BTC → ETH return
-// "QUOTE_REQUIRES_NO_DEPOSIT_ADDRESS" (they need a wallet), so they don't appear in Merit.
+// "QUOTE_REQUIRES_NO_DEPOSIT_ADDRESS" (they need a wallet), so they don't appear in MeritSwap.
 const API = CONFIG.LAYERSWAP_API;
 
 async function call(path, body) {
@@ -21,7 +21,7 @@ async function call(path, body) {
   return j.data;
 }
 
-// Merit chain code → Layerswap network name
+// MeritSwap chain code → Layerswap network name
 const NET = { BTC: "BITCOIN_MAINNET", ETH: "ETHEREUM_MAINNET", ARB: "ARBITRUM_MAINNET", BASE: "BASE_MAINNET", BSC: "BSC_MAINNET", AVAX: "AVAX_MAINNET", SOL: "SOLANA_MAINNET" };
 
 let netsPromise = null;
@@ -30,7 +30,7 @@ function networks() {
   return netsPromise;
 }
 
-// Networks Merit uses, with only the fields used here (engine.js snapshot); restored with layerswapSeed on the server
+// Networks MeritSwap uses, with only the fields used here (engine.js snapshot); restored with layerswapSeed on the server
 export async function layerswapNetworksSlim() {
   const names = new Set(Object.values(NET));
   return (await networks()).filter((n) => names.has(n.name))

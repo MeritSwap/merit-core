@@ -102,7 +102,7 @@ export function snapshotHtml(s, A, B) {
   const v = snapView(s)
   if (s.kind === 'market') return `<section><h2>${esc(A.sym)} to ${esc(B.sym)} market rate</h2>`
     + `<p>1 ${esc(A.sym)} ≈ ${num(v.rate)} ${esc(B.sym)} and 1 ${esc(B.sym)} ≈ ${num(1 / v.rate)} ${esc(A.sym)} at market prices from CoinGecko (${new Date(s.t).toUTCString()}). `
-    + `A private swap pays somewhat less than this: the route's costs (Houdini says its partners' fees average about 2%) and network fees are included in the quote. Merit adds 0%.</p>`
+    + `A private swap pays somewhat less than this: the route's costs (Houdini says its partners' fees average about 2%) and network fees are included in the quote. MeritSwap adds 0%.</p>`
     + `<h3>${esc(A.sym)} to ${esc(B.sym)} at the market rate</h3><table><thead><tr><th>${esc(A.sym)}</th><th>${esc(B.sym)}</th><th>USD</th></tr></thead><tbody>`
     + v.rows.map((r) => `<tr><td>${num(r.a)} ${esc(A.sym)}</td><td>${num(r.b)} ${esc(B.sym)}</td><td>~${usd(r.u)}</td></tr>`).join('') + `</tbody></table></section>`
   return `<section><h2>Live ${esc(A.sym)} to ${esc(B.sym)} rate</h2>`

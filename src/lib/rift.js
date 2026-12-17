@@ -4,21 +4,21 @@ import { qrDataUrl } from "./qr";
 
 // Rift (api.rift.trade): a router that fills each order at the best price it finds across 30+ venues and its own
 // market maker. Every order gets a deposit address, both into and out of Bitcoin, so no wallet is needed. Requests go
-// through the /api/rift proxy (Merit's key, RIFT_API_KEY, is added there; it also attributes the order to Merit).
+// through the /api/rift proxy (MeritSwap's key, RIFT_API_KEY, is added there; it also attributes the order to MeritSwap).
 // Rift doesn't lock the rate: the order fills at the best price when the deposit arrives, so the payout can differ
 // a little from the quote. If no venue can fill it, the deposit is refunded to the refund address.
-// This file is part of Merit's open-source core (AGPL-3.0, see LICENSE and ADDITIONAL-TERMS.md).
+// This file is part of MeritSwap's open-source core (AGPL-3.0, see LICENSE and ADDITIONAL-TERMS.md).
 const API = CONFIG.RIFT_API;
 
-// Merit chain code → Rift chain name, and each chain's native coin in Rift's naming
+// MeritSwap chain code → Rift chain name, and each chain's native coin in Rift's naming
 const CHAIN = { BTC: "bitcoin", ETH: "ethereum", BSC: "bsc", ARB: "arbitrum", BASE: "base", SOL: "solana", HOOD: "robinhood" };
 const NATIVE = { BTC: "btc", ETH: "eth", BSC: "bnb", ARB: "eth", BASE: "eth", SOL: "sol", HOOD: "eth" };
-// Solana tokens are named by symbol here (Merit keeps mints in lower case, Rift needs the exact case), so only the
+// Solana tokens are named by symbol here (MeritSwap keeps mints in lower case, Rift needs the exact case), so only the
 // two stablecoins whose mints are known are used
 const SOL_MINTS = { epjfwdd5aufqssqem2qn1xzybapc8g4weggkzwytdt1v: "usdc", es9vmfrzacermjfrf4h2fyd4kconky11mcce8benwnyb: "usdt" };
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-// A Merit asset in Rift's "<chain>.<asset>" form, or null if Rift isn't used for it
+// A MeritSwap asset in Rift's "<chain>.<asset>" form, or null if Rift isn't used for it
 export function riftAsset(a) {
   if (!a || a.lt) return null;
   const c = CHAIN[a.chain];
@@ -78,8 +78,8 @@ export async function riftQuote({ from, to, amount }) {
   if (!riftEchoOk(q.from, p.f, from) || !riftEchoOk(q.to, p.t, to)) throw Object.assign(new Error("No Rift route for this pair"), { unsupported: true });
   const out = to1e8(q.estimated_amount_out);
   if (!(BigInt(out) > 0n)) throw new Error("Rift returned no price.");
-  // Merit adds no fee: a quote carrying one (only possible if the request was changed on the way) is refused
-  if (q.integrator_fee_bps) throw new Error("Rift returned a quote with a fee Merit didn't ask for.");
+  // MeritSwap adds no fee: a quote carrying one (only possible if the request was changed on the way) is refused
+  if (q.integrator_fee_bps) throw new Error("Rift returned a quote with a fee MeritSwap didn't ask for.");
   return {
     source: "rift",
     expected_amount_out: out,
@@ -99,14 +99,14 @@ export async function riftOpen({ from, to, amount, dest, refundAddr }) {
   const q = await call("quote", { from: p.f, to: p.t, amount_in: String(amount) });
   if (!UUID.test(q.id || "")) throw new Error("Rift didn't return a quote. Try again.");
   if (!riftEchoOk(q.from, p.f, from) || !riftEchoOk(q.to, p.t, to)) throw new Error("Security check failed: the swap's coins don't match. Nothing was sent.");
-  if (q.integrator_fee_bps) throw new Error("Security check failed: the quote carries a fee Merit didn't ask for. Nothing was sent.");
+  if (q.integrator_fee_bps) throw new Error("Security check failed: the quote carries a fee MeritSwap didn't ask for. Nothing was sent.");
   const o = await call("order", { quote_id: q.id, to_address: dest, refund_address: refundAddr });
   // Security: is the order for this quote, this recipient, this refund address, these assets and this amount?
   if (!UUID.test(o.id || "") || o.quote_id !== q.id) throw new Error("Security check failed: the order doesn't match the quote. Nothing was sent.");
   if (!sameAddr(o.to_address, dest)) throw new Error("Security check failed: the swap's recipient doesn't match yours. Nothing was sent.");
   if (!o.refund_address || !sameAddr(o.refund_address, refundAddr)) throw new Error("Security check failed: the swap's refund address doesn't match yours. Nothing was sent.");
   if (low(o.from) !== low(q.from) || low(o.to) !== low(q.to)) throw new Error("Security check failed: the swap's coins don't match. Nothing was sent.");
-  if (o.integrator_fee_bps || o.integrator_fee_recipient) throw new Error("Security check failed: the swap adds a fee Merit didn't ask for. Nothing was sent.");
+  if (o.integrator_fee_bps || o.integrator_fee_recipient) throw new Error("Security check failed: the swap adds a fee MeritSwap didn't ask for. Nothing was sent.");
   const want = Number(amount), got = Number(o.amount_in);
   if (!(got > 0) || Math.abs(got - want) > want * 1e-6) throw new Error("Security check failed: the deposit amount doesn't match. Nothing was sent.");
   if (!o.deposit_address) throw new Error("Rift didn't return a deposit address. Try again.");
@@ -125,7 +125,7 @@ export async function riftOpen({ from, to, amount, dest, refundAddr }) {
     expiresAt: now + 30 * 60_000,
     createdAt: now,
     expectedOut: Number(to1e8(q.estimated_amount_out)) / 1e8,
-    // Merit's server tags the orders it opened, so the swap record can prove the order came from Merit
+    // MeritSwap's server tags the orders it opened, so the swap record can prove the order came from MeritSwap
     ...(typeof o.merit_open === "string" && /^[A-Za-z0-9_-]{24}$/.test(o.merit_open) ? { openTag: o.merit_open } : {}),
   };
 }

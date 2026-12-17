@@ -26,7 +26,7 @@ async function call(path, body, extra = {}) {
   return j;
 }
 
-// BOB chain name → Merit chain code
+// BOB chain name → MeritSwap chain code
 const CHAIN = { ethereum: "ETH", base: "BASE", bsc: "BSC", arbitrum: "ARB", avalanche: "AVAX" };
 const BOB_CHAIN = Object.fromEntries(Object.entries(CHAIN).map(([k, v]) => [v, k]));
 
@@ -183,9 +183,9 @@ export async function bobOpen({ from, to, amount, dest, refundAddr, slippageBps,
   return {
     source: "bob",
     id: r.orderId,
-    // Merit's open tag for this order (from the proxy): lets the server count the swap as opened here
+    // MeritSwap's open tag for this order (from the proxy): lets the server count the swap as opened here
     ...(typeof order?.merit_open === "string" && /^[A-Za-z0-9_-]{24}$/.test(order.merit_open) ? { openTag: order.merit_open } : {}),
-    // Merit's seal for this deposit address: lets a tracking link opened elsewhere be checked
+    // MeritSwap's seal for this deposit address: lets a tracking link opened elsewhere be checked
     ...(typeof order?.merit_seal === "string" && /^[A-Za-z0-9_-]{24}$/.test(order.merit_seal) ? { seal: order.merit_seal } : {}),
     address: r.address,
     amount: String(amount),

@@ -119,7 +119,7 @@ function body({ fa, ta, amount, dest, refundAddr, strict, gas, appFee, slippageB
     refundTo: refundAddr || placeholder(fa),
     ...(strict ? { strict: true } : {}),
     // The user's max slippage. Without it Relay picks its own (2% was seen live), so the swap could pay less than
-    // the minimum Merit showed.
+    // the minimum MeritSwap showed.
     ...(slippageBps != null ? { slippageTolerance: String(Math.round(slippageBps)) } : {}),
     // Gas on the destination chain: Relay also sends the native coin (e.g. ETH) from a small part of the amount (default ~$2)
     ...(gas ? { topupGas: true } : {}),
@@ -209,7 +209,7 @@ export async function relayOpen({ from, to, amount, dest, refundAddr, gas, appFe
     gasTopup: gasOf(q.details),
     id: q.requestId || address,
     address,
-    // Merit's seal for this deposit address (from the proxy): lets a tracking link opened elsewhere be checked
+    // MeritSwap's seal for this deposit address (from the proxy): lets a tracking link opened elsewhere be checked
     ...(typeof q.merit_seal === "string" && /^[A-Za-z0-9_-]{24}$/.test(q.merit_seal) ? { seal: q.merit_seal } : {}),
     amount: String(d.currencyIn.amountFormatted),
     qr,

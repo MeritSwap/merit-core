@@ -1,8 +1,8 @@
-// Merit swap engine: the route logic behind the public API (/api/v1) and the MCP server.
+// MeritSwap swap engine: the route logic behind the public API (/api/v1) and the MCP server.
 // It reuses the site's own route modules and checks (deposit.js, guard.js), so a swap opened through the API is
 // checked exactly like a swap opened on meritswap.com. It runs in the browser or on the server. On the server, the
-// relative /api/... paths these modules call are answered in-process by Merit's proxy (functions/_shared/internal.js).
-// This file is part of Merit's open-source core (AGPL-3.0, see LICENSE and ADDITIONAL-TERMS.md).
+// relative /api/... paths these modules call are answered in-process by MeritSwap's proxy (functions/_shared/internal.js).
+// This file is part of MeritSwap's open-source core (AGPL-3.0, see LICENSE and ADDITIONAL-TERMS.md).
 import { EXTRA_ASSETS } from "../config";
 import { fetchAssets, fetchMemolessAssets, fetchInbound, fetchQuote, parseAsset, findSwap, isThorName, thornameActive } from "./thor";
 import { mayaPools } from "./maya";
@@ -67,7 +67,7 @@ export function parseAmount(v) {
 const normId = (v) => String(v ?? "").trim().toUpperCase();
 
 // ---------- Integrator fee (API only) ----------
-// An app using the API can add its own fee of up to 1%. The route pays it straight to the app's address; Merit takes
+// An app using the API can add its own fee of up to 1%. The route pays it straight to the app's address; MeritSwap takes
 // no share and never holds it. NEAR Intents (to a NEAR account), Relay (to an EVM claim address), THORChain (to a
 // THORName, in the swap memo) and BOB Gateway (to an EVM address, in USDT on Ethereum) can carry it.
 export const FEE_MAX_BPS = 100;
@@ -237,7 +237,7 @@ export async function quoteAll({ from, to, amount, slippageBps, pause, fee = nul
   const routes = await routesFor(from, to);
   const results = await Promise.all(routes.map(async (route) => {
     if (pause?.region?.includes(route)) return { route, error: "Not available in your region." };
-    if (isPaused(pause, route)) return { route, error: "Paused by Merit right now." };
+    if (isPaused(pause, route)) return { route, error: "Paused by MeritSwap right now." };
     // With an integrator fee, only routes that can pay it are priced, so every quote returned carries the fee
     if (fee && !appFeeFor(route, fee)) return { route, error: FEE_ROUTES.includes(route) ? `Give ${FEE_PARAM[route]} to use this route with a fee.` : "This route can't carry an integrator fee." };
     try {

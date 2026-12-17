@@ -1,7 +1,7 @@
 // Tracking links (/tx#... and /tx/<id>) can be made by anyone, so a link opened from somewhere else is not trusted
 // to say where money should go. Before such a link shows a deposit address to pay, the address is read back from
 // the route: it must exist there and pay the recipient the link shows.
-// This file is part of Merit's open-source core (AGPL-3.0, see LICENSE and ADDITIONAL-TERMS.md).
+// This file is part of MeritSwap's open-source core (AGPL-3.0, see LICENSE and ADDITIONAL-TERMS.md).
 import { CONFIG } from "../config";
 import { sameAddr } from "./address";
 import { memoHasDest } from "./guard";
@@ -31,7 +31,7 @@ export async function verifyLink(ch) {
     if (src === "rift") return await riftOrder(ch);
     if (src === "chainflip") return await chainflipChannel(ch);
     if (src === "thorchain") return await thorReference(ch);
-    // Relay and BOB Gateway don't show a request's recipient before it is paid: Merit's server sealed the deposit
+    // Relay and BOB Gateway don't show a request's recipient before it is paid: MeritSwap's server sealed the deposit
     // address to its recipient when the swap was opened, and the seal must match
     if (src === "relay" || src === "bob") return await sealCheck(ch, src);
     // Any other route (Maya is wallet-only) never shows a deposit address to pay: such a link is not real
@@ -104,7 +104,7 @@ async function riftOrder(ch) {
   return refundOk(j.refund_address, ch.refundAddr);
 }
 
-// Relay, BOB Gateway: the seal Merit's server made when the route opened this deposit address must cover exactly the
+// Relay, BOB Gateway: the seal MeritSwap's server made when the route opened this deposit address must cover exactly the
 // addresses this link shows. A link without a seal, or with one that doesn't match, is not shown as payable.
 async function sealCheck(ch, route) {
   if (typeof ch.seal !== "string" || !/^[A-Za-z0-9_-]{24}$/.test(ch.seal)) return false;
@@ -132,7 +132,7 @@ async function chainflipChannel(ch) {
 // THORChain wallet-free: the reference saved in the link is looked up again. The registered memo must pay the
 // link's recipient and the vault address must match. Older links have no reference and can't be checked.
 async function thorReference(ch) {
-  // Every wallet-free deposit Merit opens carries its reference: a link without one can't be a real one
+  // Every wallet-free deposit MeritSwap opens carries its reference: a link without one can't be a real one
   if (!ch.reference || !ch.from?.id) return false;
   const { status, ok, j } = await read(`${CONFIG.MEMOLESS}/preflight`, {
     method: "POST", headers: { "content-type": "application/json", "x-client-id": CONFIG.CLIENT_ID },

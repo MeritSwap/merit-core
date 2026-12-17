@@ -36,7 +36,7 @@ export async function onRequestGet({ request, env }) {
 
   const bySource = {}
   list.forEach((a) => { bySource[a.source] = (bySource[a.source] || 0) + a.count })
-  const html = `<!doctype html><meta charset="utf-8"><meta name="robots" content="noindex"><title>Merit route errors</title>
+  const html = `<!doctype html><meta charset="utf-8"><meta name="robots" content="noindex"><title>MeritSwap route errors</title>
 <style>body{font:14px system-ui;margin:32px;color:#1d1a14;background:#f3ead2}table{border-collapse:collapse;width:100%;background:#fff;border-radius:12px;overflow:hidden}td,th{padding:8px 12px;border-bottom:1px solid #eee;text-align:left;vertical-align:top}th{background:#1d1a14;color:#fff;font-weight:600}.n{text-align:right;font-variant-numeric:tabular-nums}.pill{display:inline-block;margin:0 8px 8px 0;padding:6px 12px;border-radius:99px;background:#1d1a14;color:#fff}</style>
 <h1>Route errors · last 14 days</h1>
 <p>${Object.entries(bySource).sort((a, b) => b[1] - a[1]).map(([s, n]) => `<span class="pill">${esc(s)}: ${n}</span>`).join('') || 'No errors recorded.'}</p>

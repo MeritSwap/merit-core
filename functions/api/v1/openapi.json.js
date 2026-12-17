@@ -1,4 +1,4 @@
-// GET /api/v1/openapi.json — OpenAPI 3.1 description of Merit's public API.
+// GET /api/v1/openapi.json — OpenAPI 3.1 description of MeritSwap's public API.
 import { preflight } from '../../_shared/apiv1.js'
 
 const assetId = { type: 'string', description: 'Asset ID in THORChain notation: CHAIN.SYMBOL, plus -CONTRACT for tokens.', examples: ['BTC.BTC', 'ETH.USDC-0XA0B86991C6218B36C1D19D4A2E9EB0CE3606EB48'] }
@@ -13,11 +13,11 @@ const errorRef = (description) => ({ description, content: { 'application/json':
 export const SPEC = {
   openapi: '3.1.0',
   info: {
-    title: 'Merit API',
+    title: 'MeritSwap API',
     version: '1.0.0',
-    summary: 'Cross-chain swap prices and deposit addresses. No key, no account, no fee added by Merit.',
-    description: 'Merit compares THORChain, NEAR Intents, Relay, BOB Gateway and Layerswap and opens the swap on the route you pick. '
-      + 'Funds never pass through Merit: the user sends to the route\'s own deposit address and receives on their own address. '
+    summary: 'Cross-chain swap prices and deposit addresses. No key, no account, no fee added by MeritSwap.',
+    description: 'MeritSwap compares THORChain, NEAR Intents, Relay, BOB Gateway and Layerswap and opens the swap on the route you pick. '
+      + 'Funds never pass through MeritSwap: the user sends to the route\'s own deposit address and receives on their own address. '
       + 'Every deposit address is checked before it is returned (recipient, refund address, asset, amount and minimum payout). '
       + 'Limits per IP address: 30 quotes, 10 swap requests and 60 status reads per minute, and 8 open swaps per hour.',
     contact: { url: 'https://meritswap.com/support' },
@@ -47,7 +47,7 @@ export const SPEC = {
           { name: 'to', in: 'query', required: true, schema: assetId, description: 'Asset the user receives.' },
           { name: 'amount', in: 'query', required: true, schema: decimal, description: 'Amount of from, in whole units.' },
           { name: 'slippage_bps', in: 'query', required: false, schema: { type: 'integer', minimum: 10, maximum: 500, default: 100 }, description: 'Maximum slippage in basis points. min_amount_out is amount_out minus this.' },
-          { name: 'fee_bps', in: 'query', required: false, schema: { type: 'integer', minimum: 0, maximum: 100, default: 0 }, description: 'Your own fee in basis points (100 = 1%), taken from the amount sent. The route pays it to your address; Merit takes 0% of it. With a fee, only routes that can pay it (near, relay, thorchain, bob), and whose recipient you give, are priced.' },
+          { name: 'fee_bps', in: 'query', required: false, schema: { type: 'integer', minimum: 0, maximum: 100, default: 0 }, description: 'Your own fee in basis points (100 = 1%), taken from the amount sent. The route pays it to your address; MeritSwap takes 0% of it. With a fee, only routes that can pay it (near, relay, thorchain, bob), and whose recipient you give, are priced.' },
           { name: 'fee_address', in: 'query', required: false, schema: { type: 'string', pattern: '^0x[0-9a-fA-F]{40}$' }, description: 'One EVM address you control, paid by NEAR Intents (as a NEAR Intents balance of this 0x account), Relay (in USDC, claimed through Relay) and BOB Gateway (in USDT on Ethereum). fee_near_account and fee_evm_address override it for their routes.' },
           { name: 'fee_near_account', in: 'query', required: false, schema: { type: 'string' }, description: 'NEAR account that NEAR Intents pays the fee to. 1Click splits app fees 50/50; your share is in integrator_fee.your_share_bps.' },
           { name: 'fee_evm_address', in: 'query', required: false, schema: { type: 'string', pattern: '^0x[0-9a-fA-F]{40}$' }, description: 'EVM address that Relay (in USDC, claimed through Relay) and BOB Gateway (in USDT on Ethereum) pay the fee to.' },

@@ -1,7 +1,7 @@
 // Opening a swap on a route that gives the user a deposit address: THORChain (wallet-free), NEAR Intents, Relay,
 // BOB Gateway, Layerswap, Rift and Chainflip. Shared by the site (open.js) and the public API (engine.js), so both run
 // exactly the same checks. Chainflip's SDK is large, so its functions are passed in by the caller that needs them.
-// This file is part of Merit's open-source core (AGPL-3.0, see LICENSE and ADDITIONAL-TERMS.md).
+// This file is part of MeritSwap's open-source core (AGPL-3.0, see LICENSE and ADDITIONAL-TERMS.md).
 import { isMemolessHalted, fetchQuote, createDepositChannel, withLimit, thornameActive } from "./thor";
 import { verifyThorAddress } from "./verify";
 import { nearOpen } from "./near";

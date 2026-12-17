@@ -1,7 +1,7 @@
-// Merit swap opening: after the user confirms, this code opens the deposit channel for each route or prepares
+// MeritSwap swap opening: after the user confirms, this code opens the deposit channel for each route or prepares
 // the wallet transaction. The guard.js checks run on every path; THORChain/Maya vault addresses are additionally
 // verified against two independent sources (verify.js). The UI only calls these functions.
-// This file is part of Merit's open-source core (AGPL-3.0, see LICENSE and ADDITIONAL-TERMS.md).
+// This file is part of MeritSwap's open-source core (AGPL-3.0, see LICENSE and ADDITIONAL-TERMS.md).
 import { isMemolessHalted, fetchQuote, createDepositChannel, withLimit, fitMemo } from "./thor";
 import { verifyThorAddress, verifyMayaAddress } from "./verify";
 import { mayaQuote } from "./maya";

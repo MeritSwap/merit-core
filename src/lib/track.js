@@ -16,9 +16,9 @@ export function encodeTrack(ch) {
     w: ch.wallet ? 1 : undefined, h: ch.wallet ? ch.hash || undefined : undefined,
     // THORChain wallet-free reference: lets a link opened elsewhere be checked against THORChain (linkcheck.js)
     g: ch.reference || undefined,
-    // Open tag from Merit's server (BOB Gateway orders): proves the order was opened through Merit
+    // Open tag from MeritSwap's server (BOB Gateway orders): proves the order was opened through MeritSwap
     x: ch.openTag || undefined,
-    // Seal from Merit's server (Relay, BOB Gateway): binds the deposit address to its recipient (linkcheck.js)
+    // Seal from MeritSwap's server (Relay, BOB Gateway): binds the deposit address to its recipient (linkcheck.js)
     z: ch.seal || undefined,
   };
   const bytes = new TextEncoder().encode(JSON.stringify(o));

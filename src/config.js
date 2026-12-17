@@ -1,10 +1,10 @@
-// Merit — general settings
+// MeritSwap — general settings
 export const CONFIG = {
-  SITE_NAME: "Merit",
-  // THORName registered on THORChain (registered 2026-12-02, owned by Merit's thor1fe03…ay9z8 address; 1 year, then it must be renewed).
-  // Swaps are tagged "merit" with a 0% fee: the user pays nothing, the volume is attributed to Merit.
+  SITE_NAME: "MeritSwap",
+  // THORName registered on THORChain (registered 2026-12-02, owned by MeritSwap's thor1fe03…ay9z8 address; 1 year, then it must be renewed).
+  // Swaps are tagged "merit" with a 0% fee: the user pays nothing, the volume is attributed to MeritSwap.
   THORNAME: "merit",
-  AFFILIATE_BPS: 0,    // Extra fee charged to the user: 0 = none (Merit's promise). Do not change.
+  AFFILIATE_BPS: 0,    // Extra fee charged to the user: 0 = none (MeritSwap's promise). Do not change.
   // The browser calls these paths; Vercel (vercel.json) and Vite (vite.config.js) forward them to THORChain.
   THORNODE: "/api/thornode",
   MIDGARD: "/api/midgard",
@@ -27,7 +27,7 @@ export const CONFIG = {
   DEFAULT_SLIPPAGE_BPS: 100, // 1%
 };
 
-// Chains Merit can send transactions on
+// Chains MeritSwap can send transactions on
 export const EVM_CHAINS = {
   ETH:  { chainId: 1,     name: "Ethereum",  native: "ETH",  explorer: "https://etherscan.io/tx/" },
   BSC:  { chainId: 56,    name: "BNB Chain", native: "BNB",  explorer: "https://bscscan.com/tx/" },
@@ -71,7 +71,7 @@ for (const [code, chainId, name] of TOKEN_ONLY) {
   CHAIN_NAMES[code] = name;
 }
 export const TOKEN_ONLY_CODES = TOKEN_ONLY.map(([code]) => code);
-// Relay chain id → Merit chain code (for small tokens)
+// Relay chain id → MeritSwap chain code (for small tokens)
 export const CODE_BY_CHAIN_ID = { 1: "ETH", 56: "BSC", 8453: "BASE", 42161: "ARB", 43114: "AVAX", 4663: "HOOD", 999: "HYPE", 792703809: "SOL",
   ...Object.fromEntries(TOKEN_ONLY.map(([code, id]) => [id, code])) };
 // Network order in the coin list: most popular first

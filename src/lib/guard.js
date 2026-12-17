@@ -1,6 +1,6 @@
-// Merit safety checks: rules that run before a deposit address is shown to the user or a transaction is sent
+// MeritSwap safety checks: rules that run before a deposit address is shown to the user or a transaction is sent
 // to the wallet for signing. If any one fails, an error is thrown and nothing is shown.
-// This file is part of Merit's open-source core (AGPL-3.0, see LICENSE and ADDITIONAL-TERMS.md).
+// This file is part of MeritSwap's open-source core (AGPL-3.0, see LICENSE and ADDITIONAL-TERMS.md).
 import { isValidAddress, sameAddr } from "./address";
 
 export const PRICE_MOVED = "Price moved since your quote. Nothing was sent. Please review the new price.";
@@ -28,7 +28,7 @@ export function memoDest(memo) {
 }
 export function memoHasDest(memo, dest) {
   const got = memoDest(memo);
-  // Merit never asks for a refund address inside the memo ("DEST/REFUND"). One that appears was put there by
+  // MeritSwap never asks for a refund address inside the memo ("DEST/REFUND"). One that appears was put there by
   // someone else: if the swap failed, the refund would go to that address. So any refund part is refused.
   const field = noBchPrefix(memo).trim().split(":")[2] || "";
   if (field.includes("/")) throw new Error("Security check failed: the swap instructions name a refund address you didn't set. Nothing was sent.");
@@ -54,7 +54,7 @@ export function memoAssetOk(memo, toId, { maya = false, affiliate = null } = {})
     if (!m || !w || m[1] !== w[1] || m[2] !== w[2]) throw new Error(BAD_MEMO);
     if (m[3] && !(w[3] || "").endsWith(m[3])) throw new Error(BAD_MEMO);
   }
-  // Affiliate: none (Maya), or only Merit's own name at 0 fee
+  // Affiliate: none (Maya), or only MeritSwap's own name at 0 fee
   const aff = String(parts[4] ?? "").trim(), fee = String(parts[5] ?? "").trim();
   // With an integrator fee (API): exactly that one name at exactly that fee, nothing else
   if (affiliate) {

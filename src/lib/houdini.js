@@ -1,6 +1,6 @@
 // Houdini (Private swap): a private route through two separate exchanges.
 // Requests go through the /api/houdini proxy; the key and Houdini's mandatory compliance headers
-// (IP, browser, time zone) are added on the server. Merit stores none of them.
+// (IP, browser, time zone) are added on the server. MeritSwap stores none of them.
 import { sameAddr } from "./address";
 import { sameAmount } from "./guard";
 const API = "/api/houdini/v2";
@@ -26,14 +26,14 @@ function friendly(j, status) {
   return j.message || `Private route request failed (${status})`;
 }
 
-// Merit chain code -> Houdini chain name (shortName)
+// MeritSwap chain code -> Houdini chain name (shortName)
 const CHAIN = {
   BTC: "bitcoin", ETH: "ethereum", BSC: "bsc", BASE: "base", ARB: "arbitrum", AVAX: "avalanche", SOL: "solana",
   XRP: "ripple", DOGE: "doge", LTC: "litecoin", BCH: "bch", TRON: "tron", GAIA: "cosmoshub-4", ZEC: "Zcash",
   DASH: "dash", ADA: "cardano", XMR: "monero", THOR: "thorchain",
 };
 
-// Merit asset -> Houdini token id (24 characters). Only the selected coin is queried; the result is cached in the browser.
+// MeritSwap asset -> Houdini token id (24 characters). Only the selected coin is queried; the result is cached in the browser.
 const cache = new Map();
 export function houdiniToken(a) {
   if (!a) return Promise.resolve(null);

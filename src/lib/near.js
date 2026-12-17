@@ -215,7 +215,7 @@ export async function nearStatus(depositAddress, depositMemo) {
 }
 
 // ---------- Pay link: the recipient gets the EXACT amount (EXACT_OUTPUT) ----------
-// NEAR blockchain name → Merit chain code (for address validation)
+// NEAR blockchain name → MeritSwap chain code (for address validation)
 export const NEAR_CHAIN = Object.fromEntries(Object.entries(CHAIN).map(([k, v]) => [v, k]));
 // Coins selectable in a pay link: only known, liquid symbols from NEAR's list (no risk of fake/look-alike tokens)
 const PAY_ORDER = ["BTC", "ETH", "USDC", "USDT", "SOL", "BNB", "XRP", "ZEC", "DOGE", "LTC", "TRX", "AVAX", "BCH", "WBTC"];

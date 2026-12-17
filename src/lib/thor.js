@@ -94,7 +94,7 @@ export async function thornameActive(name) {
 }
 
 // interval: blocks between parts of a streaming swap (1 = as fast as possible). A larger value spreads the swap over time.
-// affiliate: { name, bps } for an integrator fee asked through the API; it replaces the Merit tag and is never dropped.
+// affiliate: { name, bps } for an integrator fee asked through the API; it replaces the MeritSwap tag and is never dropped.
 export async function fetchQuote({ from, to, amount1e8, destination, slippageBps, interval = 1, affiliate = null }) {
   const p = new URLSearchParams({
     from_asset: from, to_asset: to, amount: String(amount1e8),
@@ -107,7 +107,7 @@ export async function fetchQuote({ from, to, amount1e8, destination, slippageBps
     p.set("affiliate_bps", String(affiliate.bps));
     return get(`${CONFIG.THORNODE}/thorchain/quote/swap?${p}`);
   }
-  // THORName tag: even with a 0 fee the swap is attributed to Merit (volume record + eligibility for THORChain REVSHARE).
+  // THORName tag: even with a 0 fee the swap is attributed to MeritSwap (volume record + eligibility for THORChain REVSHARE).
   // The user pays no extra fee. If the name somehow becomes invalid (expired etc.), the swap is tried without the tag.
   if (CONFIG.THORNAME) {
     const tagged = new URLSearchParams(p);
@@ -139,7 +139,7 @@ export function withLimit(memo, minOut1e8) {
 }
 
 // On Bitcoin and similar chains the memo is written into the transaction and can be at most 80 bytes.
-// If it doesn't fit, the Merit tag (":merit:0") is removed first; the user's price and minimum never change.
+// If it doesn't fit, the MeritSwap tag (":merit:0") is removed first; the user's price and minimum never change.
 const UTXO = new Set(["BTC", "LTC", "DOGE", "BCH", "DASH", "ZEC"]);
 export function fitMemo(memo, chain) {
   if (!UTXO.has(chain) || new TextEncoder().encode(memo).length <= 80) return memo;

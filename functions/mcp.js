@@ -1,5 +1,5 @@
-// Merit MCP server (https://meritswap.com/mcp): read-only tools for AI assistants.
-// - get_swap_quotes: live prices from every route the public API uses (src/lib/engine.js) + a Merit link the user
+// MeritSwap MCP server (https://meritswap.com/mcp): read-only tools for AI assistants.
+// - get_swap_quotes: live prices from every route the public API uses (src/lib/engine.js) + a MeritSwap link the user
 //   opens and confirms
 // - check_swap_status: THORChain / Maya / Relay swap status by transaction id
 // The agent never gets a deposit address and never sends funds: a human does the swap on the site, with its safety
@@ -13,7 +13,7 @@ const MIDGARD = ['https://gateway.liquify.com/chain/thorchain_midgard/v2/', 'htt
 const TOOLS = [
   {
     name: 'get_swap_quotes',
-    description: 'Live cross-chain swap prices from THORChain, NEAR Intents, Relay, BOB Gateway and Layerswap for native assets (BTC, ETH, SOL, XRP, ZEC, USDC, USDT and more), sorted best first, plus a meritswap.com link where the user enters their own address and confirms. Merit adds 0% fee. Never returns deposit addresses: the human completes the swap on the site.',
+    description: 'Live cross-chain swap prices from THORChain, NEAR Intents, Relay, BOB Gateway and Layerswap for native assets (BTC, ETH, SOL, XRP, ZEC, USDC, USDT and more), sorted best first, plus a meritswap.com link where the user enters their own address and confirms. MeritSwap adds 0% fee. Never returns deposit addresses: the human completes the swap on the site.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -59,7 +59,7 @@ async function quotes({ from_asset, to_asset, amount, slippage_bps }, env, reque
   return {
     from_asset: from.id, to_asset: to.id, amount: amt, slippage_bps: bps, routes,
     unavailable: unavailable.map((u) => ({ route: ROUTE_NAMES[u.route] || u.route, reason: u.reason })),
-    note: routes.length ? 'Network fees are included in amount_out. Merit adds 0%.' : 'No route can price this swap right now. The link still checks every route again when opened.',
+    note: routes.length ? 'Network fees are included in amount_out. MeritSwap adds 0%.' : 'No route can price this swap right now. The link still checks every route again when opened.',
     swap_url: `${SITE}/?${new URLSearchParams({ from: from.id, to: to.id, amount: amt })}`,
     instructions: 'Give the user swap_url. They enter their receiving address, review all routes and confirm on meritswap.com. Do not ask the user for keys or seed phrases.',
   }
@@ -99,7 +99,7 @@ const CORS = { 'access-control-allow-origin': '*', 'access-control-allow-headers
 
 async function handle(msg, env, request, ctx) {
   const { id, method, params } = msg || {}
-  if (method === 'initialize') return reply(id, { protocolVersion: params?.protocolVersion || VERSION, capabilities: { tools: {} }, serverInfo: { name: 'merit', title: 'Merit cross-chain swaps', version: '1.0.0' }, instructions: 'Read-only tools for comparing native cross-chain swap prices and checking swap status. Swaps are always completed by the user on meritswap.com.' })
+  if (method === 'initialize') return reply(id, { protocolVersion: params?.protocolVersion || VERSION, capabilities: { tools: {} }, serverInfo: { name: 'merit', title: 'MeritSwap cross-chain swaps', version: '1.0.0' }, instructions: 'Read-only tools for comparing native cross-chain swap prices and checking swap status. Swaps are always completed by the user on meritswap.com.' })
   if (method === 'ping') return reply(id, {})
   if (method === 'tools/list') return reply(id, { tools: TOOLS })
   if (method === 'tools/call') {
@@ -117,7 +117,7 @@ async function handle(msg, env, request, ctx) {
 
 export async function onRequest({ request, env, waitUntil }) {
   if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS })
-  if (request.method !== 'POST') return new Response('Merit MCP server. POST JSON-RPC to this URL.', { status: 405, headers: { allow: 'POST', ...CORS } })
+  if (request.method !== 'POST') return new Response('MeritSwap MCP server. POST JSON-RPC to this URL.', { status: 405, headers: { allow: 'POST', ...CORS } })
   const ip = request.headers.get('cf-connecting-ip') || 'x', now = Date.now()
   let h = hits.get(ip); if (!h || now - h.t > 60_000) { h = { t: now, n: 0 }; hits.set(ip, h) }
   if (++h.n > 60) return new Response(JSON.stringify(fail(null, -32000, 'Too many requests')), { status: 429, headers: { 'content-type': 'application/json', ...CORS } })
