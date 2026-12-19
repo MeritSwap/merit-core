@@ -158,7 +158,7 @@ const EXTRA = {
       "Avoid sending from an exchange: if the swap has to be refunded, the XMR goes back to the refund address you entered, so that address must be a Monero wallet of your own.",
     ] },
     { h: "After the BTC arrives", p: [
-      "The BTC payout is a normal Bitcoin transaction and is public from then on, but nothing on-chain links it back to the Monero you sent. Use a fresh Bitcoin address for each swap so separate payouts can't be grouped by address.",
+      "The BTC payout is a normal Bitcoin transaction and is public from then on, but no direct on-chain transfer links it back to the Monero you sent. Use a fresh Bitcoin address for each swap so separate payouts can't be grouped by address.",
       "MeritSwap adds 0% to the swap. The private route's spread for its two exchange hops and the network fees are already included in the amount the quote shows.",
     ] },
   ],
@@ -211,7 +211,7 @@ const EXTRA = {
   ],
   "xmr-to-eth": [
     { h: "Why swap XMR to ETH", p: [
-      "ETH is what you need for anything on Ethereum: paying network fees, using apps or holding the chain's main asset. The private route pays native ETH to your 0x address, and nothing on-chain links that payout to the XMR you sent.",
+      "ETH is what you need for anything on Ethereum: paying network fees, using apps or holding the chain's main asset. The private route pays native ETH to your 0x address, and no direct on-chain transfer links that payout to the XMR you sent.",
       "From the moment it arrives, the ETH is public like every Ethereum balance. Use a fresh address if you don't want it grouped with your other activity.",
     ] },
   ],
