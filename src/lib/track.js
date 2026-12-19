@@ -1,6 +1,15 @@
 // Swap tracking link: the deposit details travel in the # part of the URL.
 // Nothing after # is sent to the server (so it never reaches logs); the swap can be followed again from the link.
 const pickAsset = (a) => a && { id: a.id, symbol: a.symbol, chain: a.chain, ...(a.address ? { address: a.address } : {}) };
+// A record's asset with its chain and symbol always filled in. Records written by meritswap.com carry both, but a
+// record posted by hand may hold only the id ("BTC.BTC"); the page must still render it instead of crashing.
+export function fullAsset(a) {
+  if (!a || typeof a !== "object" || typeof a.id !== "string") return a;
+  const [chain = "", rest = ""] = a.id.split(".");
+  const sym = rest.split("-")[0];
+  const str = (v) => typeof v === "string" && v ? v : "";
+  return { ...a, chain: str(a.chain) || chain || "?", symbol: str(a.symbol) || sym || a.id };
+}
 
 export function encodeTrack(ch) {
   const o = {
@@ -33,7 +42,7 @@ export function decodeTrack(str) {
     const o = JSON.parse(new TextDecoder().decode(Uint8Array.from(bin, (c) => c.charCodeAt(0))));
     if (o.v !== 1 || !o.a || !o.f || !o.t || !o.d) return null;
     return {
-      source: o.s, id: o.i, address: o.a, memo: o.m || "", amount: o.n, from: o.f, to: o.t, dest: o.d,
+      source: o.s, id: o.i, address: o.a, memo: o.m || "", amount: o.n, from: fullAsset(o.f), to: fullAsset(o.t), dest: o.d,
       refundAddr: o.r || "", inUsd: Number(o.u) || 0, expectedOut: Number(o.o) || 0, createdAt: Number(o.c) || Date.now(), expiresAt: Number(o.e) || 0,
       fromLink: true,
       ...(o.g ? { reference: String(o.g) } : {}),
