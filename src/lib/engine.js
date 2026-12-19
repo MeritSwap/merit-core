@@ -10,15 +10,19 @@ import { nearQuote, nearSupportedIds, nearStatus, tokens, nearSeed } from "./nea
 import { relayQuote, relaySupportedIds, relayStatus, relayMetaSlim, relaySeed } from "./relay";
 import { bobQuote, bobSupportedIds, bobStatus, bobRouteList, bobSeed } from "./bob";
 import { layerswapQuote, layerswapPair, layerswapSupportedIds, layerswapStatus, layerswapNetworksSlim, layerswapSeed } from "./layerswap";
+import { riftQuote, riftPair, riftAsset, riftStatus } from "./rift";
 import { openDeposit, isPaused } from "./deposit";
 import { isValidAddress } from "./address";
 
 // Routes that give the user a deposit address, so a swap can be opened without a wallet.
 // Maya needs a wallet, Chainflip is off, Houdini and NEAR Confidential belong to Private mode: none are in the API.
-export const API_ROUTES = ["thorchain", "near", "relay", "bob", "layerswap"];
-export const ROUTE_NAMES = { thorchain: "THORChain", near: "NEAR Intents", relay: "Relay", bob: "BOB Gateway", layerswap: "Layerswap" };
+export const API_ROUTES = ["thorchain", "near", "relay", "bob", "layerswap", "rift"];
+export const ROUTE_NAMES = { thorchain: "THORChain", near: "NEAR Intents", relay: "Relay", bob: "BOB Gateway", layerswap: "Layerswap", rift: "RIFT" };
 // Every route except THORChain needs a refund address (THORChain refunds to the address the deposit came from).
-export const NEEDS_REFUND = new Set(["near", "relay", "bob", "layerswap"]);
+export const NEEDS_REFUND = new Set(["near", "relay", "bob", "layerswap", "rift"]);
+// RIFT doesn't lock the rate: it fills the order at the best price it finds when the deposit arrives, so the payout
+// can be a little above or below amount_out, and min_amount_out is only checked when the swap is opened.
+export const UNLOCKED_RATE = new Set(["rift"]);
 
 export const SLIPPAGE = { min: 10, max: 500, default: 100 }; // basis points
 const QUOTE_TIMEOUT_MS = 12_000;
@@ -162,19 +166,22 @@ export function universe() {
       p.layerswap ? settle(layerswapSupportedIds(all), new Set()) : new Set(),
     ]);
     const thorIds = new Set(thor.map((a) => a.id));
+    // RIFT: native coins and tokens (by contract) on the chains it serves. It needs no metadata; a pair it can't fill
+    // is listed in unavailable when quoted.
+    const rift = new Set(all.filter((a) => riftAsset(a)).map((a) => a.id));
     const sendable = new Set((p.memoless || []).map((a) => a.id));
     const sendRoutes = (a) => [
       thorIds.has(a.id) && sendable.has(a.id) && "thorchain", near.has(a.id) && "near", relay.origin.has(a.id) && "relay",
-      a.id === "BTC.BTC" && bob.size > 0 && "bob", layerswap.has(a.id) && "layerswap",
+      a.id === "BTC.BTC" && bob.size > 0 && "bob", layerswap.has(a.id) && "layerswap", rift.has(a.id) && "rift",
     ].filter(Boolean);
     const receiveRoutes = (a) => [
-      thorIds.has(a.id) && "thorchain", near.has(a.id) && "near", relay.dest.has(a.id) && "relay", bob.has(a.id) && "bob", layerswap.has(a.id) && "layerswap",
+      thorIds.has(a.id) && "thorchain", near.has(a.id) && "near", relay.dest.has(a.id) && "relay", bob.has(a.id) && "bob", layerswap.has(a.id) && "layerswap", rift.has(a.id) && "rift",
     ].filter(Boolean);
     const assets = all
       .map((a) => ({ ...a, send: sendRoutes(a), receive: receiveRoutes(a) }))
       .filter((a) => a.send.length || a.receive.length)
       .sort((x, y) => (y.depthUSD || 0) - (x.depthUSD || 0));
-    return { assets, byId: new Map(assets.map((a) => [a.id, a])), thorIds, sendable, near, relay, bob, layerswapReady: !!p.layerswap };
+    return { assets, byId: new Map(assets.map((a) => [a.id, a])), thorIds, sendable, near, relay, bob, rift, layerswapReady: !!p.layerswap };
   });
 }
 
@@ -204,6 +211,7 @@ export async function routesFor(from, to) {
   if (u.relay.origin.has(from.id) && u.relay.dest.has(to.id)) out.push("relay");
   if (from.id === "BTC.BTC" && u.bob.has(to.id)) out.push("bob");
   if (u.layerswapReady && (await settle(layerswapPair(from, to), null))) out.push("layerswap");
+  if (u.rift.has(from.id) && u.rift.has(to.id) && riftPair(from, to)) out.push("rift");
   return out;
 }
 
@@ -226,6 +234,7 @@ async function routeQuote(route, { from, to, amount, slippageBps, fee }) {
   const q = route === "near" ? await nearQuote({ from, to, amount, slippageBps, appFee })
     : route === "relay" ? await relayQuote({ from, to, amount, appFee })
     : route === "bob" ? await bobQuote({ from, to, amount, slippageBps, appFee })
+    : route === "rift" ? await riftQuote({ from, to, amount })
     : await layerswapQuote({ from, to, amount, slippageBps });
   if (q.belowMinOnly) throw new Error(minMessage(q.recommended_min_amount_in, from));
   return { expectedE8: BigInt(q.expected_amount_out || 0), seconds: Number(q.total_swap_seconds) || null, ...(appFee ? { feeShareBps: q.appFeeShareBps ?? appFee.bps } : {}) };
@@ -314,6 +323,7 @@ export async function swapStatus(o) {
   else if (route === "relay") st = await relayStatus(o.address, o.to, o.dest);
   else if (route === "bob") st = await bobStatus(o.id, o.to);
   else if (route === "layerswap") st = await layerswapStatus(o.id);
+  else if (route === "rift") st = await riftStatus(o.id, { to: o.to, dest: o.dest, expectedOut: o.expectedOut, since: o.createdAt });
   else if (route === "thorchain") {
     const a = await findSwap({ destination: o.dest, fromAsset: o.from?.id, toAsset: o.to?.id, since: o.createdAt || 0 });
     // Only a swap of this record's own amount counts (another swap to the same address must not be reported)
@@ -338,7 +348,9 @@ export async function swapStatus(o) {
   const state = !st ? (o.expiresAt && now > o.expiresAt + 30 * 60_000 ? "expired" : "awaiting_deposit")
     : st.status === "success" ? "completed"
     : st.status === "refund" ? "refunded"
-    : st.type === "refund" ? "refunding" : "processing";
+    : st.type === "refund" ? "refunding"
+    // RIFT paused the order for a manual review (address screening, or a refund it couldn't send)
+    : st.review ? "under_review" : "processing";
   return {
     state,
     deposit_tx: st?.in?.[0]?.txID || null,

@@ -143,6 +143,12 @@ describe('GET /api/v1/quote', () => {
     expect(j.merit_fee_bps).toBe(0)
     expect(j.unavailable).toHaveLength(1)
   })
+  it('marks RIFT quotes as not rate-locked', async () => {
+    fakes.quoteAll = async () => ({ quotes: [{ route: 'rift', expectedE8: 301_000_000n, seconds: 1800 }, { route: 'near', expectedE8: 300_000_000n, seconds: 60 }], unavailable: [] })
+    const j = await (await quoteH.onRequestGet({ request: get('/api/v1/quote?from=BTC.BTC&to=ETH.ETH&amount=0.1'), env: env() })).json()
+    expect(j.quotes[0]).toMatchObject({ route: 'rift', route_name: 'RIFT', amount_out: '3.01', rate_locked: false })
+    expect(j.quotes[1]).toMatchObject({ route: 'near', rate_locked: true })
+  })
   it('passes BOB as paused for a blocked region', async () => {
     let seen
     fakes.quoteAll = async ({ pause }) => { seen = pause; return { quotes: [], unavailable: [] } }
@@ -199,6 +205,26 @@ describe('POST /api/v1/swaps and GET /api/v1/swaps/{id}', () => {
     const s = await statusH.onRequestGet({ request: get(`/api/v1/swaps/${j.swap_id}`), env: e, params: { id: j.swap_id } })
     expect(s.status).toBe(200)
     expect(await s.json()).toMatchObject({ swap_id: j.swap_id, route: 'near', state: 'awaiting_deposit', amount_in: '0.1' })
+  })
+  it('opens a RIFT swap with a refund address and tracks it by its order id', async () => {
+    const e = env()
+    const orderId = '0f8fad5b-d9cb-469f-a165-70867728950e'
+    fakes.openSwap = async (a) => ({
+      id: orderId, address: 'bc1qdeposit0000000000000000000000000000000', amount: a.amount, expiresAt: Date.now() + 1800_000, createdAt: Date.now(),
+      expectedOut: 3.005, source: a.route, from: a.from, to: a.to, dest: a.destination, refundAddr: a.refundAddress,
+    })
+    let asked = null
+    fakes.swapStatus = async (o) => { asked = o; return { state: 'under_review', deposit_tx: null, payout_tx: null, amount_out: null, explorer: null } }
+    const noRefund = await swapsH.onRequestPost({ request: post('/api/v1/swaps', { quote_id: await quoteId(e, { r: 'rift' }), destination: ETH_ADDR }), env: e })
+    expect(noRefund.status).toBe(400)
+    expect((await noRefund.json()).error.code).toBe('invalid_refund_address')
+    const r = await swapsH.onRequestPost({ request: post('/api/v1/swaps', { quote_id: await quoteId(e, { r: 'rift' }), destination: ETH_ADDR, refund_address: BTC_ADDR }), env: e })
+    expect(r.status).toBe(201)
+    const j = await r.json()
+    expect(j).toMatchObject({ route: 'rift', route_name: 'RIFT', rate_locked: false, amount_out: '3.005', min_amount_out: '2.97', refund_address: BTC_ADDR })
+    const s = await statusH.onRequestGet({ request: get(`/api/v1/swaps/${j.swap_id}`), env: e, params: { id: j.swap_id } })
+    expect(await s.json()).toMatchObject({ route: 'rift', route_name: 'RIFT', state: 'under_review' })
+    expect(asked).toMatchObject({ source: 'rift', id: orderId, dest: ETH_ADDR })
   })
   it('uses the signed amount, never one from the body', async () => {
     const e = env()

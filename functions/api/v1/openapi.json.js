@@ -3,7 +3,7 @@ import { preflight } from '../../_shared/apiv1.js'
 
 const assetId = { type: 'string', description: 'Asset ID in THORChain notation: CHAIN.SYMBOL, plus -CONTRACT for tokens.', examples: ['BTC.BTC', 'ETH.USDC-0XA0B86991C6218B36C1D19D4A2E9EB0CE3606EB48'] }
 const decimal = { type: 'string', pattern: '^[0-9]+(\\.[0-9]+)?$', description: 'Decimal amount in whole units of the asset.' }
-const route = { type: 'string', enum: ['thorchain', 'near', 'relay', 'bob', 'layerswap'] }
+const route = { type: 'string', enum: ['thorchain', 'near', 'relay', 'bob', 'layerswap', 'rift'] }
 const error = {
   type: 'object', required: ['error'],
   properties: { error: { type: 'object', required: ['code', 'message'], properties: { code: { type: 'string' }, message: { type: 'string' } } } },
@@ -16,7 +16,7 @@ export const SPEC = {
     title: 'MeritSwap API',
     version: '1.0.0',
     summary: 'Cross-chain swap prices and deposit addresses. No key, no account, no fee added by MeritSwap.',
-    description: 'MeritSwap compares THORChain, NEAR Intents, Relay, BOB Gateway and Layerswap and opens the swap on the route you pick. '
+    description: 'MeritSwap compares THORChain, NEAR Intents, Relay, BOB Gateway, Layerswap and RIFT and opens the swap on the route you pick. '
       + 'Funds never pass through MeritSwap: the user sends to the route\'s own deposit address and receives on their own address. '
       + 'Every deposit address is checked before it is returned (recipient, refund address, asset, amount and minimum payout). '
       + 'Limits per IP address: 30 quotes, 10 swap requests and 60 status reads per minute, and 8 open swaps per hour.',
@@ -120,8 +120,9 @@ export const SPEC = {
         type: 'object', required: ['route', 'amount_out', 'min_amount_out', 'quote_id'],
         properties: {
           route, route_name: { type: 'string' }, amount_out: decimal,
-          min_amount_out: { ...decimal, description: 'amount_out minus slippage_bps. The swap is refunded rather than paying less.' },
+          min_amount_out: { ...decimal, description: 'amount_out minus slippage_bps. The swap is refunded rather than paying less, except where rate_locked is false.' },
           est_seconds: { type: ['integer', 'null'] },
+          rate_locked: { type: 'boolean', description: 'False for rift: RIFT fills the swap at the best price it finds when the deposit arrives, so the payout can be a little above or below amount_out. min_amount_out is checked only when the swap is opened. If RIFT cannot fill it, the deposit is refunded to refund_address.' },
           integrator_fee: { $ref: '#/components/schemas/IntegratorFee' },
           quote_id: { type: ['string', 'null'], description: 'Pass to POST /swaps. Null if opening swaps is unavailable.' },
         },
@@ -158,7 +159,7 @@ export const SPEC = {
               expires_at: { type: ['string', 'null'], format: 'date-time' },
             },
           },
-          amount_out: decimal, min_amount_out: decimal, destination: { type: 'string' }, refund_address: { type: ['string', 'null'] },
+          amount_out: decimal, min_amount_out: decimal, rate_locked: { type: 'boolean', description: 'See Quote.rate_locked.' }, destination: { type: 'string' }, refund_address: { type: ['string', 'null'] },
           integrator_fee: { type: ['object', 'null'], properties: { bps: { type: 'integer' }, recipient: { type: 'string' }, paid_by: route, merit_share_bps: { type: 'integer', const: 0 } } },
           status_url: { type: 'string', format: 'uri' }, track_url: { type: 'string', format: 'uri', description: 'A page the user can open to follow the swap.' },
         },
@@ -168,7 +169,7 @@ export const SPEC = {
         properties: {
           swap_id: { type: 'string' }, route: { type: 'string' }, route_name: { type: 'string' }, from: assetId, to: assetId,
           amount_in: decimal, destination: { type: 'string' },
-          state: { type: 'string', enum: ['awaiting_deposit', 'processing', 'completed', 'refunding', 'refunded', 'expired'] },
+          state: { type: 'string', enum: ['awaiting_deposit', 'processing', 'under_review', 'completed', 'refunding', 'refunded', 'expired'], description: 'under_review: RIFT paused the swap for a manual review. The funds are not lost; contact support@meritswap.com with the swap_id.' },
           deposit_tx: { type: ['string', 'null'] }, payout_tx: { type: ['string', 'null'] },
           amount_out: { type: ['string', 'null'], description: 'Amount actually received, once the route reports it.' },
           explorer: { type: ['string', 'null'], format: 'uri' }, track_url: { type: 'string', format: 'uri' },

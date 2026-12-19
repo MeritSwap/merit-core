@@ -1,7 +1,7 @@
 // POST /api/v1/swaps  { quote_id, destination, refund_address? }
 // Opens the swap priced by quote_id and returns the deposit address to send to. The route is asked again with the
 // caller's addresses, and every safety check the site runs must pass before an address is returned.
-import { findAsset, openSwap, checkSwapInput, depositOf, fromE8, minE8, toE8, parseFee, ROUTE_NAMES, ApiError } from '../../../../src/lib/engine.js'
+import { findAsset, openSwap, checkSwapInput, depositOf, fromE8, minE8, toE8, parseFee, ROUTE_NAMES, UNLOCKED_RATE, ApiError } from '../../../../src/lib/engine.js'
 import { encodeTrack } from '../../../../src/lib/track.js'
 import { onRequestPost as recordTrack } from '../../t/index.js'
 import { openLimited, OPEN_MAX } from '../../[[path]].js'
@@ -52,6 +52,7 @@ export async function onRequestPost({ request, env, waitUntil }) {
       deposit: depositOf(ch),
       amount_out: fromE8(expectedE8),
       min_amount_out: fromE8(minE8(BigInt(q.o), q.s)),
+      rate_locked: !UNLOCKED_RATE.has(q.r),
       destination: ch.dest,
       refund_address: ch.refundAddr || null,
       integrator_fee: fee ? { bps: fee.bps, recipient: q.fr, paid_by: q.r, merit_share_bps: 0 } : null,

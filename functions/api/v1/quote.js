@@ -1,7 +1,7 @@
 // GET /api/v1/quote?from=BTC.BTC&to=ETH.ETH&amount=0.1[&slippage_bps=100][&fee_bps=30&fee_address=0x…&fee_thorname=you]
 // Live prices from every route that can carry the swap, best first. Each price comes with a quote_id that
 // POST /api/v1/swaps accepts for two minutes.
-import { findAsset, parseAmount, parseSlippage, parseFee, appFeeFor, quoteAll, fromE8, minE8, toE8, ROUTE_NAMES } from '../../../src/lib/engine.js'
+import { findAsset, parseAmount, parseSlippage, parseFee, appFeeFor, quoteAll, fromE8, minE8, toE8, ROUTE_NAMES, UNLOCKED_RATE } from '../../../src/lib/engine.js'
 import { setup, ok, asResponse, overLimit, limitedResponse, preflight, pauseFor, signQuote, canSign, QUOTE_TTL_MS } from '../../_shared/apiv1.js'
 
 export const onRequestOptions = preflight
@@ -42,6 +42,7 @@ export async function onRequestGet({ request, env, waitUntil }) {
       amount_out: fromE8(r.expectedE8),
       min_amount_out: fromE8(minE8(r.expectedE8, slippageBps)),
       est_seconds: r.seconds,
+      rate_locked: !UNLOCKED_RATE.has(r.route),
       ...(fee ? { integrator_fee: feeOut(r, fee, amount, from) } : {}),
       quote_id: signing ? await signQuote(env, { v: 1, r: r.route, f: from.id, t: to.id, a: amount, s: slippageBps, o: r.expectedE8.toString(), x: expires, ...(fee ? { fb: fee.bps, fr: appFeeFor(r.route, fee).recipient } : {}) }) : null,
     })))
