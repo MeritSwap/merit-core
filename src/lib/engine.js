@@ -147,6 +147,22 @@ export async function collectMeta(prev = null) {
 let metaSource = null;
 export function useMetaSource(fn) { if (metaSource !== fn) { metaSource = fn; memo.delete("universe"); } }
 
+// EVM tokens from NEAR Intents' token list. EVM only: contract addresses there are case-insensitive, which the
+// THORChain-style asset id needs. The id is upper case (the API upper-cases ids it is given); symbol keeps its case.
+const NEAR_EVM = { eth: "ETH", bsc: "BSC", base: "BASE", avax: "AVAX", arb: "ARB", hood: "HOOD" };
+const tokenKey = (a) => `${a.chain}|${a.address ? String(a.address).toLowerCase() : "native"}`;
+function nearEvmAssets(list) {
+  const out = [];
+  for (const t of Array.isArray(list) ? list : []) {
+    const chain = NEAR_EVM[t?.blockchain];
+    const addr = String(t?.contractAddress || "").toLowerCase();
+    const sym = String(t?.symbol || "");
+    if (!chain || !/^0x[0-9a-f]{40}$/.test(addr) || !/^[A-Za-z0-9]{1,16}$/.test(sym)) continue;
+    out.push({ id: `${chain}.${sym.toUpperCase()}-${addr.toUpperCase()}`, chain, symbol: sym, address: addr, priceUSD: Number(t.price) || 0, depthUSD: 0 });
+  }
+  return out;
+}
+
 // Every asset any API route can send or receive, with the route lists used to pick routes for a pair.
 export function universe() {
   return cached("universe", metaSource ? 60_000 : 10 * 60_000, async () => {
@@ -158,6 +174,13 @@ export function universe() {
     const all = [...thor];
     for (const a of [...(p.maya || []), ...EXTRA_ASSETS.map((x) => ({ ...parseAsset(x.id), priceUSD: 0, depthUSD: 0 }))]) {
       if (!seen.has(a.id)) { seen.add(a.id); all.push(a); }
+    }
+    // The EVM tokens on NEAR Intents' token list, as on the swap page (App.jsx nearExtraAssets): skipped when the same
+    // chain + contract is already listed under another id
+    const held = new Set(all.map(tokenKey));
+    for (const a of nearEvmAssets(p.near)) {
+      const k = tokenKey(a);
+      if (!seen.has(a.id) && !held.has(k)) { seen.add(a.id); held.add(k); all.push(a); }
     }
     const [near, relay, bob, layerswap] = await Promise.all([
       p.near ? settle(nearSupportedIds(all), new Set()) : new Set(),
