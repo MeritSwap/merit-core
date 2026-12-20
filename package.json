@@ -22,7 +22,7 @@
     "bs58check": "^3.0.1",
     "cashaddrjs": "^0.4.4",
     "ethers": "^6.17.0",
-    "ripple-address-codec": "^5.0.0",
+    "ripple-address-codec": "^6.0.0",
     "vitest": "^5.1.2"
   },
   "overrides": {
