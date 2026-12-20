@@ -24,7 +24,10 @@ export function parseTrack(str) {
     // Deposit address (or a wallet swap's transaction id) and recipient: only the characters addresses are made of
     // (letters, digits and . _ - : for NEAR accounts and bitcoincash: addresses), so no markup can be stored
     const okAddr = (v) => okStr(v, 200) && /^[A-Za-z0-9._:-]+$/.test(v)
-    if (o.v !== 1 || !okAddr(o.a) || !okAddr(o.d) || !o.f?.id || !o.t?.id) return null
+    // Asset ids ("BTC.BTC", "ETH.USDC-0XA0B8…", a Solana token's mint): letters, digits and . _ - # only. Records made by
+    // meritswap.com always pass; this turns away hand-made ones carrying URLs or markup (seen 2026-12-20: "https://169.254.…")
+    const okId = (a) => !!a && typeof a === 'object' && typeof a.id === 'string' && /^[A-Za-z0-9._#-]{1,140}$/.test(a.id)
+    if (o.v !== 1 || !okAddr(o.a) || !okAddr(o.d) || !okId(o.f) || !okId(o.t)) return null
     if (o.r != null && o.r !== '' && !okAddr(o.r)) return null
     if (!['thorchain', 'near', 'relay', 'maya', 'chainflip', 'houdini', 'bob', 'layerswap', 'rift'].includes(o.s || 'thorchain')) return null
     return o

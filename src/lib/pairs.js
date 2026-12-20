@@ -4,7 +4,7 @@
 // def: the amount a pair page starts with (a few thousand dollars or more, above every route's minimum)
 export const COINS = {
   btc: { def: "0.3", cg: "bitcoin", sym: "BTC", name: "Bitcoin", id: "BTC.BTC", net: "the Bitcoin network", conf: "10–30 minutes (1–2 block confirmations)", addr: "a Bitcoin address (starting with bc1, 1 or 3)",
-    about: "Bitcoin is the original cryptocurrency and the largest by market value. MeritSwap swaps native BTC on the Bitcoin network — not a wrapped token on another chain." },
+    about: "Bitcoin is the original cryptocurrency and the largest by market value. MeritSwap swaps native BTC on the Bitcoin network, not a wrapped token on another chain." },
   eth: { def: "5", cg: "ethereum", sym: "ETH", name: "Ethereum", id: "ETH.ETH", net: "Ethereum mainnet", conf: "about 1–3 minutes", addr: "an Ethereum address (starting with 0x)",
     about: "Ether is the native asset of Ethereum, the largest smart-contract network. Swaps to ETH are paid out on Ethereum mainnet to any 0x address you control." },
   sol: { def: "100", cg: "solana", sym: "SOL", name: "Solana", id: "SOL.SOL", net: "Solana", conf: "a few seconds", addr: "a Solana address",
@@ -55,9 +55,9 @@ export function parsePair(slug) {
 // If longer than 60 characters, the short form is used so it isn't cut off in search results
 const fit = (long, short) => (long.length <= 60 ? long : short);
 export const pairTitle = (p) => p.priv
-  ? fit(`Swap ${p.from.sym} to ${p.to.sym} — Private ${p.from.name} to ${p.to.name}, No KYC | MeritSwap`, `Swap ${p.from.sym} to ${p.to.sym} Privately, No KYC | MeritSwap`)
-  : p.to.sym === "ZEC" ? fit(`Swap ${p.from.sym} to ZEC — Shielded u1 Payouts, 0% Added Fee | MeritSwap`, `Swap ${p.from.sym} to ZEC — Shielded Payouts, 0% Added | MeritSwap`)
-  : fit(`Swap ${p.from.sym} to ${p.to.sym} — Best ${p.from.sym}/${p.to.sym} Rate, 0% Added Fee | MeritSwap`, `Swap ${p.from.sym} to ${p.to.sym} — Best Rate, 0% Added Fee | MeritSwap`);
+  ? fit(`Swap ${p.from.sym} to ${p.to.sym} Privately, No Account or KYC | MeritSwap`, `Swap ${p.from.sym} to ${p.to.sym} Privately, No KYC | MeritSwap`)
+  : p.to.sym === "ZEC" ? fit(`Swap ${p.from.sym} to ZEC with Shielded Payouts | MeritSwap`, `${p.from.sym} to ZEC, Shielded Payouts | MeritSwap`)
+  : fit(`Swap ${p.from.sym} to ${p.to.sym}: Best Live Rate, 0% Added | MeritSwap`, `Swap ${p.from.sym} to ${p.to.sym}: Best Rate, 0% Added | MeritSwap`);
 export const pairDesc = (p) => p.priv
   ? `Swap ${p.from.name} (${p.from.sym}) to ${p.to.name} (${p.to.sym}) privately: Houdini routes it through two separate exchanges. No sign-up, no KYC.`
   : p.to.sym === "ZEC" ? `Swap native ${p.from.name} (${p.from.sym}) to Zcash (ZEC) at the best rate, paid to a shielded u1 or transparent t1 address. 0% added, no account.`
@@ -541,24 +541,24 @@ export function pairContent(p) {
   return {
     extra: EXTRA[p.slug] || [],
     h1: `Swap ${A.name} (${A.sym}) to ${B.name} (${B.sym})`,
-    lead: `Get the best ${A.sym} → ${B.sym} rate in one place. MeritSwap asks every major cross-chain route for a live price, shows them side by side and lets you swap through the best one — with 0% added on top. Native ${A.sym} in, native ${B.sym} out.`,
+    lead: `MeritSwap asks the cross-chain routes that support ${A.sym} to ${B.sym} for a live quote and puts the best one first. You send native ${A.sym}, receive native ${B.sym}, and nothing is added to the rate.`,
     sections: [
       { h: `How to swap ${A.sym} to ${B.sym}`, list: [
-        `Enter how much ${A.sym} you want to swap. MeritSwap instantly compares the routes and picks the best price — you can also choose another route yourself.`,
-        `Paste ${B.addr} where you want to receive ${B.sym}. For routes that need one, add your ${A.sym} refund address too.`,
-        `Send the exact ${A.sym} amount shown to the one-time deposit address from any self-custody wallet, or connect a wallet if the route asks for it. Your ${B.sym} is paid out to your address automatically.`,
+        `Type how much ${A.sym} to swap. Quotes from each route appear within seconds, best first. You can pick a different route if you prefer.`,
+        `Paste ${B.addr} for the payout. Some routes also ask for a ${A.sym} refund address.`,
+        `Send the exact amount to the one-time deposit address from your own wallet, or connect a wallet if the route asks for it. ${B.sym} is paid to your address when the swap completes.`,
       ] },
       { h: `About ${A.name} and ${B.name}`, p: [A.about, B.about] },
       { h: "Time and fees", p: [
-        `Deposits on ${A.net} usually confirm in ${A.conf}; payouts on ${B.net} then take ${B.conf}. MeritSwap shows the estimated time for every route before you swap.`,
-        `MeritSwap adds no fee. Each route's own liquidity, solver and network fees are already included in the amount you see, and almost every route sets a minimum payout — if the price moves past it, you are refunded instead. RIFT fills at the market price when your deposit arrives.`,
+        `Deposits on ${A.net} usually confirm in ${A.conf}, and payouts on ${B.net} take ${B.conf}. Each quote shows its own estimated time.`,
+        `MeritSwap adds no fee. Route and network fees are already in the amount you see. Most routes set a minimum payout and refund you if the price drops below it. RIFT is the exception: it fills at the market price when your deposit arrives.`,
       ] },
     ],
     faq: [
       [`Is there a fee to swap ${A.sym} to ${B.sym} on MeritSwap?`, `MeritSwap itself charges 0%. The route you pick (MeritSwap shows its name next to each quote) and the blockchains charge their usual fees, which are already included in the amount you see.`],
       [`Do I need an account to swap ${A.sym} to ${B.sym}?`, `No. There is no sign-up, email or KYC on MeritSwap. You only need ${B.addr} to receive ${B.sym} and a self-custody wallet holding ${A.sym}.`],
-      [`Which route gives the best ${A.sym} to ${B.sym} rate?`, `It changes all the time. MeritSwap checks every available route for your exact amount in real time and highlights the best price at that moment.`],
-      [`Is it a native swap?`, `Yes. You send native ${A.sym} on ${A.net} and receive native ${B.sym} on ${B.net} — no wrapped tokens to unwind.`],
+      [`Which route gives the best ${A.sym} to ${B.sym} rate?`, `It changes from minute to minute. MeritSwap asks each route that supports the pair for a quote on your exact amount and puts the best one first.`],
+      [`Is it a native swap?`, `Yes. You send native ${A.sym} on ${A.net} and receive native ${B.sym} on ${B.net}. There are no wrapped tokens to unwind.`],
       [`What happens if the swap can't complete?`, `The route refunds your ${A.sym}: THORChain and Maya return it to the address you sent from, while NEAR Intents, Relay, BOB Gateway, Layerswap and RIFT return it to the refund address you entered.`],
       ...(B.sym === "ZEC" ? [[`Can I receive shielded ZEC?`, `Yes. Paste a shielded Zcash address (starting with u1) and MeritSwap routes the swap through NEAR Intents, which pays out straight into the shielded pool. Your ${A.sym} deposit is still public on ${A.net}, and the payout amount and timing can be matched with it, so for extra privacy wait a while before spending from that address.`]] : []),
       ...(A.sym === "ZEC" ? [[`Can I send from a shielded wallet?`, `Yes, on the NEAR Intents route: send to the one-time deposit address from your shielded wallet and enter a refund address (a shielded u1 address works). THORChain and Maya refund to the address you sent from, which a shielded sender doesn't have, so use NEAR Intents for shielded deposits.`]] : []),
@@ -587,17 +587,17 @@ function privContent(p, A, B, related) {
        [`Can I send XMR from an exchange account?`, `It works if the exchange sends the exact amount to the deposit address in one transaction, but some exchanges batch or delay withdrawals, which can push the deposit past the quote's validity. Sending from your own Monero wallet is more reliable.`]];
   return {
     h1: `Swap ${A.name} (${A.sym}) to ${B.name} (${B.sym}) privately`,
-    lead: `Swap ${A.sym} to ${B.sym} without an account or KYC. MeritSwap's Private mode, powered by Houdini, sends your swap through two separate exchanges, so the coins you receive aren't linked on-chain to the ones you sent. MeritSwap adds 0% to the rate.`,
+    lead: `Swap ${A.sym} to ${B.sym} without an account. Private mode runs through Houdini, which uses two separate exchanges, so the wallet you send from isn't linked on-chain to the wallet you receive in. MeritSwap adds nothing to the rate.`,
     sections: [
       { h: `How to swap ${A.sym} to ${B.sym}`, list: [
-        `Open the Private tab (this page already does), pick ${A.sym} and ${B.sym}, and enter the amount. The best private rate appears as you type.`,
-        `Paste ${ad(B)} where you want to receive ${B.sym}. Add ${an(A.sym)} ${A.sym} refund address too, in case the swap can't complete.`,
-        `Send the exact ${A.sym} amount to the one-time deposit address from any wallet. Your ${B.sym} arrives at your address once both exchange hops are done.`,
+        `This page opens the Private tab with ${A.sym} and ${B.sym} already selected. Enter an amount and the best private quote appears first.`,
+        `Paste ${ad(B)} for the payout, and ${an(A.sym)} ${A.sym} refund address in case the swap can't complete.`,
+        `Send the exact amount to the one-time deposit address from any wallet. ${B.sym} arrives once both exchange steps are done.`,
       ] },
       { h: `About ${A.name} and ${B.name}`, p: [ab(A), ab(B)] },
       { h: "Time and fees", p: [
-        `A private swap takes longer than a direct one: usually 30–60 minutes, because it goes through two exchanges, ${A.net} deposits need ${A.conf} to confirm, and ${B.net} payouts take ${B.conf}. MeritSwap shows the estimated time before you swap.`,
-        `MeritSwap adds 0%. The rate you see already includes the private route's costs: Houdini says its partners' fees for private swaps average about 2%, plus network fees. So expect to receive somewhat less than the market rate shown above, and compare the exact amount in the swap box before you confirm.`,
+        `Plan for 30 to 60 minutes. The swap passes through two exchanges, ${A.net} deposits need ${A.conf} to confirm, and ${B.net} payouts take ${B.conf}. The quote shows its estimated time.`,
+        `MeritSwap adds nothing. Houdini puts its partners' fees for private swaps at about 2% on average, plus network fees, and the quote already includes them. Expect a little less than the market rate above, and check the exact amount in the swap box before you confirm.`,
       ] },
     ],
     more: p.slug === "btc-to-xmr" || p.slug === "xmr-to-btc" ? [] : [toX
