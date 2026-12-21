@@ -119,6 +119,8 @@ export async function onRequest({ request, env, waitUntil }) {
   if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS })
   if (request.method !== 'POST') return new Response('MeritSwap MCP server. POST JSON-RPC to this URL.', { status: 405, headers: { allow: 'POST', ...CORS } })
   const ip = request.headers.get('cf-connecting-ip') || 'x', now = Date.now()
+  // Drop expired counters so the map can't grow without bound on a long-lived isolate
+  if (hits.size > 5000) for (const [k, v] of hits) if (now - v.t > 60_000) hits.delete(k)
   let h = hits.get(ip); if (!h || now - h.t > 60_000) { h = { t: now, n: 0 }; hits.set(ip, h) }
   if (++h.n > 60) return new Response(JSON.stringify(fail(null, -32000, 'Too many requests')), { status: 429, headers: { 'content-type': 'application/json', ...CORS } })
   let body
