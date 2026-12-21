@@ -11,8 +11,8 @@ export async function onRequestGet({ env }) {
   try {
     if (env.ERRLOG) [pause, message] = await Promise.all([env.ERRLOG.get('pause', { cacheTtl: 60 }), env.ERRLOG.get('pause_message', { cacheTtl: 60 })])
   } catch { /* if KV can't be read, check the variable */ }
-  // Routes kept off in code (independent of KV): Chainflip after the 2026-11-21 vault attack, until the incident report is complete
-  const BUILTIN = ['chainflip']
+  // Routes kept off in code (independent of KV). Empty: Chainflip came back on Dec 21, 2026 after its 2026-11-21 vault attack
+  const BUILTIN = []
   const kv = String(pause || env.PAUSE || '').toLowerCase().split(',').map((s) => s.trim()).filter(Boolean)
   const raw = [...new Set([...BUILTIN, ...kv])]
   const all = raw.some((s) => ['all', 'true', '1', 'yes'].includes(s))

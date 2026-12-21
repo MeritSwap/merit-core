@@ -88,6 +88,10 @@ const ALLOWED = {
   // enabled: whether a key is set (not forwarded upstream). Creating an address is POST only, status is GET only.
   aurora: [/^enabled$/, /^persistent-deposit-address$/, /^persistent-deposit-address-data$/, /^persistent-deposit-status$/],
   gt: [/^networks\/[a-z0-9_-]{2,24}\/(trending_pools|pools)$/, /^networks\/[a-z0-9_-]{2,24}\/tokens\/0x[0-9a-f]{40}\/info$/],
+  // Chainflip's swap service: quotes, one swap's status, network info and opening a deposit channel (what the SDK uses)
+  cf: [/^v2\/quote$/, /^v2\/swaps\/[A-Za-z0-9-]{1,80}$/, /^api\/(networkInfo|openSwapDepositChannel)$/],
+  // Chainflip RPC: JSON-RPC POSTs to the root only; the methods are checked in cfRpcProblem
+  cfrpc: [/^$/],
   dex: [/^latest\/dex\/search$/, /^tokens\/v1\/[a-z0-9-]{2,24}\/0x[0-9a-fA-F]{40}(,0x[0-9a-fA-F]{40}){0,29}$/],
 }
 
@@ -128,6 +132,15 @@ function sameText(a, b) {
 // Counted in Cloudflare's cache (per data center, no KV quota) plus memory as a fallback.
 export const OPEN_MAX = 8
 const OPEN_WINDOW = 3600_000
+// Chainflip RPC: read-only cf_* methods only (what the SDK calls), at most 20 per batch. Returns a reason or ''.
+export function cfRpcProblem(method, body) {
+  if (method !== 'POST' || !body) return 'method'
+  let j
+  try { j = JSON.parse(new TextDecoder().decode(body)) } catch { return 'body' }
+  const list = Array.isArray(j) ? j : [j]
+  if (!list.length || list.length > 20) return 'batch'
+  return list.every((m) => m && typeof m.method === 'string' && /^cf_[a-z_]{2,60}$/.test(m.method)) ? '' : 'rpc method'
+}
 function isOpen(service, path, body) {
   if (service === 'houdini') return path === 'v2/exchanges'
   if (service === 'bob') return path === 'v4/create-order'
@@ -135,6 +148,7 @@ function isOpen(service, path, body) {
   if (service === 'rift') return path === 'order'
   if (service === 'memoless') return path === 'register'
   if (service === 'aurora') return path === 'persistent-deposit-address'
+  if (service === 'cf') return path === 'api/openSwapDepositChannel'
   if (service === '1click') {
     if (path === 'v0/orders') return true
     if (path !== 'v0/quote') return false
@@ -318,6 +332,7 @@ export async function onRequest({ request, env, params, waitUntil }) {
 
   const body = request.method === 'POST' ? await request.arrayBuffer() : undefined
   if (!internal && outsideFeeProblem(service, path, request.method, body, url0.search)) return json(403, 'This request is not allowed through meritswap.com.')
+  if (service === 'cfrpc' && cfRpcProblem(request.method, body)) return json(403, 'This request is not allowed through meritswap.com.')
   // Cancelling a limit order needs the token its creator received (see cancelToken)
   if (service === '1click' && /\/cancel$/.test(path)) {
     const id = path.split('/')[2] || ''
