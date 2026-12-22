@@ -149,7 +149,9 @@ export async function cfChannelStatus(id) {
   catch (e) { return /not found|404/i.test(e?.message || "") ? false : null; }
 }
 
-export async function cfCheckChannel(s, r, { quote, destAddress, refundAddress, slippageBps }, tries = 8, wait = 2500) {
+// A channel opened through the broker shows up in Chainflip's swap service only once it is indexed, usually 10 to 20 s
+// later and longer when the chain is busy: it is looked up for up to about 45 s before giving up (fail closed).
+export async function cfCheckChannel(s, r, { quote, destAddress, refundAddress, slippageBps }, tries = 16, wait = 3000) {
   let st = null;
   for (let i = 0; i < tries && !st?.depositChannel; i++) {
     if (i) await sleep(wait);
