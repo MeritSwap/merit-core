@@ -14,6 +14,11 @@ export const CONFIG = {
   PRICES: "/api/prices",       // CoinGecko (forwarded by vercel.json / vite.config.js)
   CF_BACKEND: "/api/cf",       // Chainflip swap service (forwarded by vercel.json / vite.config.js)
   CF_RPC: "/api/cfrpc",        // Chainflip mainnet RPC
+  // Chainflip Broker as a Service (chainflip-broker.io): opens deposit channels under MeritSwap's own broker account.
+  // The key lives only in the proxy (CF_BROKER_KEY). MeritSwap's commission is 0; BaaS charges an operating fee,
+  // which is included in every Chainflip quote so the amount shown is the amount received.
+  CF_BROKER: "/api/cfbroker",
+  CF_BROKER_FEE_BPS: 5,
   NEAR_API: "/api/1click",     // NEAR Intents 1Click (key added in the proxy)
   RELAY_API: "/api/relay",     // Relay (key added in the proxy)
   BOB_API: "/api/bob",         // BOB Gateway (key added in the proxy if set)

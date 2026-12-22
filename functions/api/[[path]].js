@@ -22,6 +22,9 @@ const UPSTREAM = {
   prices: ['https://api.coingecko.com/api/v3/'],
   cfrpc: ['https://rpc.mainnet.chainflip.io/'],
   cf: ['https://chainflip-swap.chainflip.io/'],
+  // Chainflip Broker as a Service: opens deposit channels under MeritSwap's broker account. Key CF_BROKER_KEY,
+  // which BaaS wants inside the path (rpc/<key>); the browser never sees it.
+  cfbroker: ['https://chainflip-broker.io/rpc/'],
   '1click': ['https://1click.chaindefuser.com/'],
   relay: ['https://api.relay.link/'],
   // Houdini (Private swap): the key and the compliance headers Houdini requires are added here
@@ -92,6 +95,8 @@ const ALLOWED = {
   cf: [/^v2\/quote$/, /^v2\/swaps\/[A-Za-z0-9-]{1,80}$/, /^api\/(networkInfo|openSwapDepositChannel)$/],
   // Chainflip RPC: JSON-RPC POSTs to the root only; the methods are checked in cfRpcProblem
   cfrpc: [/^$/],
+  // Chainflip broker: one JSON-RPC POST to the root; only opening a swap channel, checked in cfBrokerProblem
+  cfbroker: [/^$/],
   dex: [/^latest\/dex\/search$/, /^tokens\/v1\/[a-z0-9-]{2,24}\/0x[0-9a-fA-F]{40}(,0x[0-9a-fA-F]{40}){0,29}$/],
 }
 
@@ -141,7 +146,22 @@ export function cfRpcProblem(method, body) {
   if (!list.length || list.length > 20) return 'batch'
   return list.every((m) => m && typeof m.method === 'string' && /^cf_[a-z_]{2,60}$/.test(m.method)) ? '' : 'rpc method'
 }
+// Chainflip broker: exactly one call (the SDK sends it as a batch of one), opening a swap deposit channel, with no
+// commission and no affiliates, so our broker key can't be used to run someone else's paid swaps. Returns a reason or ''.
+export function cfBrokerProblem(method, body) {
+  if (method !== 'POST' || !body) return 'method'
+  let j
+  try { j = JSON.parse(new TextDecoder().decode(body)) } catch { return 'body' }
+  if (Array.isArray(j)) { if (j.length !== 1) return 'batch'; j = j[0] }
+  if (!j || typeof j !== 'object') return 'body'
+  if (j.method !== 'broker_request_swap_deposit_address' || !Array.isArray(j.params)) return 'rpc method'
+  const commission = j.params[3], affiliates = j.params[6]
+  if (commission != null && Number(commission) !== 0) return 'fees'
+  if (affiliates != null && !(Array.isArray(affiliates) && affiliates.length === 0)) return 'fees'
+  return ''
+}
 function isOpen(service, path, body) {
+  if (service === 'cfbroker') return true
   if (service === 'houdini') return path === 'v2/exchanges'
   if (service === 'bob') return path === 'v4/create-order'
   if (service === 'layerswap') return path === 'api/v2/swaps'
@@ -236,7 +256,7 @@ export function outsideFeeProblem(service, path, method, body, search) {
 
 // Simple request limit (per IP, per minute). Each Cloudflare server keeps its own counter; the goal is to make
 // abuse (burning through our keys' quota) harder, never to get in the way of a normal user.
-const LIMITS = { '1click': 120, relay: 120, dex: 120, gt: 60, houdini: 30, bob: 120, layerswap: 120, rift: 120, aurora: 60, default: 600 }
+const LIMITS = { cfbroker: 30, '1click': 120, relay: 120, dex: 120, gt: 60, houdini: 30, bob: 120, layerswap: 120, rift: 120, aurora: 60, default: 600 }
 const hits = new Map()
 function limited(ip, service) {
   const max = LIMITS[service] || LIMITS.default
@@ -287,6 +307,13 @@ export async function onRequest({ request, env, params, waitUntil }) {
     if (path === 'persistent-deposit-address-data' && (request.method !== 'GET' || !url0.searchParams.get('address'))) return json(404, 'Not found')
     upPath = `api/${path}/${encodeURIComponent(k)}`
   }
+  // Chainflip broker: the key is the last part of the path (rpc/<key>); POST only, no query string
+  if (service === 'cfbroker') {
+    const k = (env.CF_BROKER_KEY || '').trim()
+    if (!k) return json(503, 'Chainflip is not configured.')
+    if (request.method !== 'POST' || url0.search) return json(405, 'Method not allowed')
+    upPath = encodeURIComponent(k)
+  }
 
   const url = new URL(request.url)
   const headers = { accept: request.headers.get('accept') || 'application/json' }
@@ -333,6 +360,7 @@ export async function onRequest({ request, env, params, waitUntil }) {
   const body = request.method === 'POST' ? await request.arrayBuffer() : undefined
   if (!internal && outsideFeeProblem(service, path, request.method, body, url0.search)) return json(403, 'This request is not allowed through meritswap.com.')
   if (service === 'cfrpc' && cfRpcProblem(request.method, body)) return json(403, 'This request is not allowed through meritswap.com.')
+  if (service === 'cfbroker' && cfBrokerProblem(request.method, body)) return json(403, 'This request is not allowed through meritswap.com.')
   // Cancelling a limit order needs the token its creator received (see cancelToken)
   if (service === '1click' && /\/cancel$/.test(path)) {
     const id = path.split('/')[2] || ''

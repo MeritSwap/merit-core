@@ -3,7 +3,8 @@ import { CONFIG } from "../config";
 import { qrDataUrl } from "./qr";
 
 // Chainflip: wallet-free "deposit channel" swaps. The official SDK is loaded on first use (so it doesn't slow down page load).
-// Mainnet is selected explicitly: the SDK defaults to testnet.
+// Mainnet is selected explicitly: the SDK defaults to testnet. Channels are opened through MeritSwap's own broker
+// (Chainflip Broker as a Service, reached through our proxy so the key stays server-side), with no commission.
 let sdkPromise = null;
 
 // Some SDK sub-packages use Node's Buffer; it's missing in the browser, so we add it before loading
@@ -19,6 +20,7 @@ function sdk() {
       network: "mainnet",
       backendUrl: CONFIG.CF_BACKEND,
       rpcUrl: new URL(CONFIG.CF_RPC, window.location.origin).toString(),
+      broker: { url: new URL(CONFIG.CF_BROKER, window.location.origin).toString() },
     })).catch((e) => { sdkPromise = null; throw e; });
   }
   return sdkPromise;
@@ -82,7 +84,8 @@ async function cfQuoteRaw({ from, to, amount }) {
   }
   if (fa.maximumSwapAmount && base > BigInt(fa.maximumSwapAmount)) throw new Error(`Chainflip maximum is ${fromBase(fa.maximumSwapAmount, fa.decimals)} ${fa.symbol}`);
   const s = await sdk();
-  const res = await s.getQuoteV2({ srcChain: fa.chain, srcAsset: fa.symbol, destChain: ta.chain, destAsset: ta.symbol, amount: base.toString() });
+  // The broker's operating fee is part of the quote, so the amount shown is what the channel will pay out
+  const res = await s.getQuoteV2({ srcChain: fa.chain, srcAsset: fa.symbol, destChain: ta.chain, destAsset: ta.symbol, amount: base.toString(), brokerCommissionBps: CONFIG.CF_BROKER_FEE_BPS });
   // Of the quotes that can be opened with a deposit channel, the one with the highest output
   const usable = (res.quotes || []).filter((q) => !q.isVaultSwap && !q.isOnChain && !q.ccmParams);
   const best = usable.sort((a, b) => (BigInt(b.egressAmount) > BigInt(a.egressAmount) ? 1 : -1))[0];
@@ -106,6 +109,8 @@ export async function cfOpenChannel({ quote, destAddress, refundAddress, slippag
   const r = await s.requestDepositAddressV2({
     quote: quote.raw,
     destAddress,
+    // MeritSwap's own commission: none. The broker adds only its operating fee, already in the quote.
+    brokerCommissionBps: 0,
     fillOrKillParams: {
       refundAddress,
       slippageTolerancePercent: slippageBps / 100,
