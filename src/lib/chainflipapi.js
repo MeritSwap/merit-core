@@ -1,5 +1,5 @@
-// Chainflip for the public API (/api/v1) and the MCP server, without the official SDK: the SDK is made for the browser
-// and is too large for the server. It makes the same calls the SDK makes (Chainflip's swap service for prices and
+// Chainflip without the official SDK: prices, channels and status for the public API (/api/v1) and the MCP server, where
+// the SDK is too large to run, and opening a channel on the site as well (chainflip.js). It makes the same calls the SDK makes (Chainflip's swap service for prices and
 // status, MeritSwap's broker for opening a deposit channel), through the same proxy, and runs the same channel check
 // as the site: cfCheckChannel lives here and chainflip.js uses it too.
 // This file is part of MeritSwap's open-source core (AGPL-3.0, see LICENSE and ADDITIONAL-TERMS.md).
@@ -178,7 +178,8 @@ export async function cfApiOpenChannel({ quote, destAddress, refundAddress, slip
   if (q.type === "DCA" && !(Number.isInteger(dca?.numberOfChunks) && dca.numberOfChunks > 0 && Number.isInteger(dca?.chunkIntervalBlocks))) throw new Error("Chainflip returned an incomplete quote. Try again.");
   const live = Number(q.recommendedLivePriceSlippageTolerancePercent);
   const minutes = Math.min(Math.max(Number(q.recommendedRetryDurationMinutes) || 10, 1), 60);
-  const minPrice = minPriceX128(q.estimatedPrice, slippageBps, quote.srcDecimals, quote.destDecimals);
+  // A fraction of a basis point is dropped, which only makes the protection a little tighter
+  const minPrice = minPriceX128(q.estimatedPrice, Math.floor(Number(slippageBps)), quote.srcDecimals, quote.destDecimals ?? cfDecimals(q.destAsset));
   const asset = (a) => ({ chain: a.chain, asset: a.asset });
   const params = [
     asset(q.srcAsset), asset(q.destAsset), destAddress,
@@ -213,6 +214,8 @@ export async function cfApiOpenChannel({ quote, destAddress, refundAddress, slip
     amount: baseToText(q.depositAmount, quote.srcDecimals),
     // Shown to the user for at most 30 minutes, as on the site
     expiresAt: now + 30 * 60_000, createdAt: now,
+    // MeritSwap's server tags the channels it opened, so the swap record can prove the swap came from MeritSwap
+    ...(typeof r.merit_open === "string" && /^[A-Za-z0-9_-]{24}$/.test(r.merit_open) ? { openTag: r.merit_open } : {}),
   };
 }
 

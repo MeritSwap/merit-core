@@ -134,9 +134,15 @@ export async function nearTagged(o, env) {
     return j?.quoteResponse?.quoteRequest?.referral === 'merit' ? 1 : 0
   } catch { return null }
 }
-// Affiliate field of a THORChain swap memo ("=:ASSET:DEST:LIM:AFFILIATE:FEE") is Merit's THORName
-const thorTagged = (x) => String(String(x?.metadata?.swap?.memo || '').split(':')[4] || '').trim().toLowerCase() === 'merit'
-// Open tag: an HMAC the proxy adds when an order is created through Merit (BOB Gateway), so a record can only count
+// Affiliate field of a THORChain swap memo ("=:ASSET:DEST:LIM:AFFILIATE:FEE")
+const memoAffiliate = (memo) => String(String(memo || '').split(':')[4] || '').trim().toLowerCase()
+// The swap's memo names Merit's THORName; for a swap an app opened through the public API with its own fee, it names the
+// app's THORName instead (thorAppMsg below proves that swap was opened here)
+const thorTagged = (x, name = 'merit') => !!name && memoAffiliate(x?.metadata?.swap?.memo) === name
+// What the open tag of such a swap signs: deposit address, exact amount, recipient and the registered memo
+export const thorAppMsg = (o) => [o.a, o.n, o.d, o.m || ''].join('|')
+// Open tag: an HMAC our server adds when an order is created through Merit (BOB Gateway, RIFT, Chainflip, and THORChain
+// swaps an API app opens with its own fee), so a record can only count
 // an order that was really opened here, not any order id someone found. Same server secret as the tracking codes.
 export async function openTag(env, route, id) {
   const secret = trackKey(env)
@@ -241,10 +247,11 @@ export async function verifyDone(o, env, created = 0) {
     // The swap must be this record's own deposit: same asset and the same amount (wallet-free deposits carry a unique
     // reference in the last digits), not just any swap that paid the recipient address
     const want = Math.round(Number(o.n) * 1e8)
+    const tagName = o.x && await openTagOk(env, 'thorchain', thorAppMsg(o), o.x) ? memoAffiliate(o.m) : 'merit'
     // THORChain: the swap's memo must also name Merit's THORName as affiliate, so a swap someone else made to the same
     // address for the same amount can't be claimed as Merit's (swaps whose memo had no room for the tag aren't counted)
     const a = want > 0 && (j?.actions || []).find((x) => x.status === 'success' && Number(x.date) / 1e6 >= since - 60_000 &&
-      (s !== 'thorchain' || thorTagged(x)) &&
+      (s !== 'thorchain' || thorTagged(x, tagName)) &&
       x.in?.some((i) => i.coins?.some((c) => c.asset === o.f.id && Math.abs(Number(c.amount) - want) <= Math.max(2, want * 0.0005))))
     if (!a) return null
     const usd = Number(a.metadata?.swap?.inPriceUSD) * Number(a.in?.[0]?.coins?.[0]?.amount || 0) / 1e8
@@ -288,7 +295,24 @@ export async function verifyDone(o, env, created = 0) {
     if (j.integrator_id !== 'meritswap' || Number(j.integrator_fee_bps || 0) > 100) return null
     return { ok: true, usd: await riftUsd(j, k), ref: `rift:${o.i}`, tx: txs(j.deposit_tx, j.payout_tx) }
   }
-  return null // chainflip: not counted if it can't be verified
+  if (s === 'chainflip' && /^\d{1,12}-[A-Za-z]{2,12}-\d{1,12}$/.test(o.i || '')) {
+    if (!(await openTagOk(env, 'chainflip', o.i, o.x))) return null
+    const j = await getJson([`https://chainflip-swap.chainflip.io/v2/swaps/${o.i}`])
+    // Security: Chainflip's own record of this channel, paid out to this record's recipient
+    const low = (v) => String(v || '').toLowerCase()
+    if (j?.state !== 'COMPLETED' || !j.swapEgress || j.depositChannel?.id !== o.i || low(j.depositChannel.depositAddress) !== low(o.a) || low(j.destAddress) !== low(o.d)) return null
+    const at = Number(j.swapEgress.witnessedAt) || 0
+    if (!fresh(at)) return null
+    return { ok: true, usd: chainflipUsd(j), ref: `chainflip:${o.i}`, tx: txs(j.deposit?.txRef, j.swapEgress.txRef), at }
+  }
+  return null // not counted if it can't be verified
+}
+
+// USD value of a completed Chainflip swap: every swap goes through USDC, so its USDC leg is the value. Only the part that
+// was really swapped counts (a partly refunded deposit is not counted in full).
+function chainflipUsd(j) {
+  const v = j.srcAsset === 'USDC' ? j.swap?.swappedInputAmount : j.destAsset === 'USDC' ? j.swap?.swappedOutputAmount : j.swap?.swappedIntermediateAmount
+  return /^\d{1,20}$/.test(String(v ?? '')) ? Number(v) / 1e6 : 0
 }
 
 // USD value of a delivered Rift order (Rift doesn't report one). Read from Rift's own record, never from the tracking

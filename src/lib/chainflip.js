@@ -1,4 +1,4 @@
-import { cfCheckChannel } from "./chainflipapi";
+import { cfCheckChannel, cfApiOpenChannel } from "./chainflipapi";
 import { CONFIG } from "../config";
 import { qrDataUrl } from "./qr";
 
@@ -106,38 +106,12 @@ async function cfQuoteRaw({ from, to, amount }) {
 
 // Opens a deposit channel: the user sends to this address and Chainflip does the rest.
 // If the price falls below the minimum or time runs out, the funds are refunded to refundAddress.
-export async function cfOpenChannel({ quote, destAddress, refundAddress, slippageBps }) {
-  const s = await sdk().catch(async (e) => { throw await whyDown(e); });
-  const r = await s.requestDepositAddressV2({
-    quote: quote.raw,
-    destAddress,
-    // MeritSwap's own commission: none. The broker adds only its operating fee, already in the quote.
-    brokerCommissionBps: 0,
-    fillOrKillParams: {
-      refundAddress,
-      slippageTolerancePercent: slippageBps / 100,
-      retryDurationMinutes: quote.raw.recommendedRetryDurationMinutes || 10,
-    },
-  });
-  // Security: was the channel opened for our recipient address?
-  if (!r?.depositAddress) throw new Error("Chainflip didn't return a deposit address. Try again.");
-  // The SDK's answer repeats our own request, so it proves nothing. The channel is read back from Chainflip
-  // and must pay our recipient, refund to our address and swap the picked coins. Fail closed if it can't be read.
-  await cfCheckChannel(s, r, { quote, destAddress, refundAddress, slippageBps });
-  const toDataURL = qrDataUrl;
-  const qr = await toDataURL(r.depositAddress, { margin: 1, width: 240 });
-  const now = Date.now();
-  const chExpiry = Number(r.estimatedDepositChannelExpiryTime) || now + 30 * 60_000;
-  return {
-    source: "chainflip",
-    id: r.depositChannelId,
-    address: r.depositAddress,
-    amount: String(fromBase(quote.raw.depositAmount, quote.srcDecimals)),
-    qr,
-    // Price protection is fixed at opening; waiting too long gets a refund. Shown to the user for at most 30 min.
-    expiresAt: Math.min(chExpiry, now + 30 * 60_000),
-    createdAt: now,
-  };
+// Opened without the SDK, by the same code as the public API (chainflipapi.js): it reads the new channel back from
+// Chainflip's chain state and returns it only if it pays our recipient, refunds to our address, swaps the picked coins and
+// keeps the price protection. Fails closed.
+export async function cfOpenChannel(args) {
+  const ch = await cfApiOpenChannel(args);
+  return { ...ch, qr: await qrDataUrl(ch.address, { margin: 1, width: 240 }) };
 }
 
 // A deposit channel's status, read from Chainflip (used to check tracking links opened from elsewhere).

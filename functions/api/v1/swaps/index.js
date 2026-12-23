@@ -4,6 +4,7 @@
 import { findAsset, openSwap, checkSwapInput, depositOf, fromE8, minE8, toE8, feeFromQuote, ROUTE_NAMES, UNLOCKED_RATE, ApiError } from '../../../../src/lib/engine.js'
 import { encodeTrack } from '../../../../src/lib/track.js'
 import { onRequestPost as recordTrack } from '../../t/index.js'
+import { openTag, thorAppMsg } from '../../../_shared/short.js'
 import { openLimited, OPEN_MAX } from '../../[[path]].js'
 import { setup, ok, fail, asResponse, overLimit, limitedResponse, preflight, pauseFor, readQuote, readJson, callerIp, SITE } from '../../../_shared/apiv1.js'
 
@@ -41,6 +42,8 @@ export async function onRequestPost({ request, env, waitUntil }) {
       route: q.r, from, to, amount: q.a, slippageBps: q.s, expectedE8: BigInt(q.o),
       destination: body.destination, refundAddress: body.refund_address, pause, fee,
     })
+    // With the app's own THORName in the memo, the swap no longer names Merit: the tag shows it was opened here
+    if (q.r === 'thorchain' && fee) ch.openTag = await openTag(env, 'thorchain', thorAppMsg({ a: ch.address, n: ch.amount, d: ch.dest, m: ch.memo }))
     const id = await record(env, request, ch, waitUntil)
     const expectedE8 = ch.expectedOut > 0 ? toE8(Number(ch.expectedOut).toFixed(8)) : BigInt(q.o)
     return ok({

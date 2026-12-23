@@ -486,6 +486,18 @@ export async function onRequest({ request, env, params, waitUntil }) {
     if (j?.id) j.merit_open = await openTag(env, 'rift', String(j.id))
     return new Response(JSON.stringify(j), { status: r.status, headers: out })
   }
+  // A newly opened Chainflip channel: the same tag, on the channel id Chainflip's own record carries
+  if (service === 'cfbroker' && r.ok) {
+    const j = await r.json().catch(() => null)
+    if (!j) return json(502, 'Chainflip returned an unreadable answer.')
+    const res = (Array.isArray(j) ? j[0] : j)?.result
+    let chain = ''
+    try { const q = JSON.parse(new TextDecoder().decode(body)); chain = String((Array.isArray(q) ? q[0] : q)?.params?.[0]?.chain || '') } catch { chain = '' }
+    if (res && Number.isSafeInteger(res.issued_block) && Number.isSafeInteger(res.channel_id) && /^[A-Za-z]{2,12}$/.test(chain)) {
+      res.merit_open = await openTag(env, 'chainflip', `${res.issued_block}-${chain}-${res.channel_id}`)
+    }
+    return new Response(JSON.stringify(j), { status: r.status, headers: out })
+  }
   // Layerswap's network list is about 3 MB (logos, nodes, explorer templates and thousands of tokens). Only each
   // network's name and its tokens' symbol, contract and decimals are sent on; with ?only=, just the pair's two tokens
   // (a few hundred bytes), so the list no longer competes with the page's own scripts on a slow connection.
