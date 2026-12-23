@@ -3,7 +3,7 @@ import { preflight } from '../../_shared/apiv1.js'
 
 const assetId = { type: 'string', description: 'Asset ID in THORChain notation: CHAIN.SYMBOL, plus -CONTRACT for tokens.', examples: ['BTC.BTC', 'ETH.USDC-0XA0B86991C6218B36C1D19D4A2E9EB0CE3606EB48'] }
 const decimal = { type: 'string', pattern: '^[0-9]+(\\.[0-9]+)?$', description: 'Decimal amount in whole units of the asset.' }
-const route = { type: 'string', enum: ['thorchain', 'near', 'relay', 'bob', 'layerswap', 'rift'] }
+const route = { type: 'string', enum: ['thorchain', 'near', 'relay', 'bob', 'layerswap', 'rift', 'chainflip'] }
 const error = {
   type: 'object', required: ['error'],
   properties: { error: { type: 'object', required: ['code', 'message'], properties: { code: { type: 'string' }, message: { type: 'string' } } } },
@@ -16,10 +16,10 @@ export const SPEC = {
     title: 'MeritSwap API',
     version: '1.0.0',
     summary: 'Cross-chain swap prices and deposit addresses. No key, no account, no fee added by MeritSwap.',
-    description: 'MeritSwap compares THORChain, NEAR Intents, Relay, BOB Gateway, Layerswap and RIFT and opens the swap on the route you pick. '
+    description: 'MeritSwap compares THORChain, NEAR Intents, Relay, BOB Gateway, Layerswap, RIFT and Chainflip and opens the swap on the route you pick. '
       + 'Funds never pass through MeritSwap: the user sends to the route\'s own deposit address and receives on their own address. '
       + 'Every deposit address is checked before it is returned (recipient, refund address, asset, amount and minimum payout). '
-      + 'Limits per IP address: 30 quotes, 10 swap requests and 60 status reads per minute, and 8 open swaps per hour.',
+      + 'Limits per IP address: 30 quotes, 10 swap requests and 60 status reads per minute, and 16 open swaps per hour.',
     contact: { url: 'https://meritswap.com/support' },
     license: { name: 'AGPL-3.0-only', url: 'https://github.com/MeritSwap/merit-core/blob/main/LICENSE' },
   },
@@ -47,10 +47,11 @@ export const SPEC = {
           { name: 'to', in: 'query', required: true, schema: assetId, description: 'Asset the user receives.' },
           { name: 'amount', in: 'query', required: true, schema: decimal, description: 'Amount of from, in whole units.' },
           { name: 'slippage_bps', in: 'query', required: false, schema: { type: 'integer', minimum: 10, maximum: 500, default: 100 }, description: 'Maximum slippage in basis points. min_amount_out is amount_out minus this.' },
-          { name: 'fee_bps', in: 'query', required: false, schema: { type: 'integer', minimum: 0, maximum: 100, default: 0 }, description: 'Your own fee in basis points (100 = 1%), taken from the amount sent. The route pays it to your address; MeritSwap takes 0% of it. With a fee, only routes that can pay it (near, relay, thorchain, bob), and whose recipient you give, are priced.' },
-          { name: 'fee_address', in: 'query', required: false, schema: { type: 'string', pattern: '^0x[0-9a-fA-F]{40}$' }, description: 'One EVM address you control, paid by NEAR Intents (as a NEAR Intents balance of this 0x account), Relay (in USDC, claimed through Relay) and BOB Gateway (in USDT on Ethereum). fee_near_account and fee_evm_address override it for their routes.' },
+          { name: 'fee_bps', in: 'query', required: false, schema: { type: 'integer', minimum: 0, maximum: 100, default: 0 }, description: 'Your own fee in basis points (100 = 1%), taken from the amount sent. The route pays it to your address; MeritSwap takes 0% of it. With a fee, only routes whose recipient you give are priced.' },
+          { name: 'fee_address', in: 'query', required: false, schema: { type: 'string', pattern: '^0x[0-9a-fA-F]{40}$' }, description: 'One EVM address you control, paid by NEAR Intents (as a NEAR Intents balance of this 0x account), Relay (in USDC, claimed through Relay), BOB Gateway (in USDT on Ethereum), Layerswap (on Base), RIFT (in the coin the user receives, on swaps to EVM chains) and Chainflip (in USDC, once the address is registered as the payout address at chainflip-broker.io, which is free). Use a wallet address, not a contract. fee_near_account and fee_evm_address override it for their routes.' },
           { name: 'fee_near_account', in: 'query', required: false, schema: { type: 'string' }, description: 'NEAR account that NEAR Intents pays the fee to. 1Click splits app fees 50/50; your share is in integrator_fee.your_share_bps.' },
-          { name: 'fee_evm_address', in: 'query', required: false, schema: { type: 'string', pattern: '^0x[0-9a-fA-F]{40}$' }, description: 'EVM address that Relay (in USDC, claimed through Relay) and BOB Gateway (in USDT on Ethereum) pay the fee to.' },
+          { name: 'fee_evm_address', in: 'query', required: false, schema: { type: 'string', pattern: '^0x[0-9a-fA-F]{40}$' }, description: 'EVM address that Relay (in USDC, claimed through Relay), BOB Gateway (in USDT on Ethereum), Layerswap (on Base), RIFT (in the coin received, on swaps to EVM chains) and Chainflip (in USDC, see fee_address) pay the fee to.' },
+          { name: 'fee_btc_address', in: 'query', required: false, schema: { type: 'string' }, description: 'Bitcoin address that RIFT pays the fee to on swaps to BTC. Fees below about 300 to 550 sats cannot be paid, so very small swaps are not quoted on RIFT with a fee.' },
           { name: 'fee_thorname', in: 'query', required: false, schema: { type: 'string', pattern: '^[a-zA-Z0-9+_-]{1,30}$' }, description: 'Registered THORName that THORChain pays the full fee to (in RUNE, or the THORName preferred asset). It must not expire within a day.' },
         ],
         responses: {
@@ -65,7 +66,7 @@ export const SPEC = {
       post: {
         operationId: 'createSwap',
         summary: 'Open a swap and get its deposit address',
-        description: 'Opens the swap priced by quote_id. The route is asked again with your addresses; if the new price is below min_amount_out, or any check fails, no address is returned. Send exactly deposit.amount of deposit.asset to deposit.address before deposit.expires_at, and include deposit.memo when it is not null.',
+        description: 'Opens the swap priced by quote_id. The route is asked again with your addresses; if the new price is below min_amount_out, or any check fails, no address is returned. Send exactly deposit.amount of deposit.asset to deposit.address before deposit.expires_at, and include deposit.memo when it is not null. Usually answers within a few seconds.',
         requestBody: {
           required: true,
           content: { 'application/json': { schema: {
@@ -130,9 +131,9 @@ export const SPEC = {
       IntegratorFee: {
         type: 'object', description: 'Present only when fee_bps was given. amount_out is already net of it.',
         properties: {
-          bps: { type: 'integer' }, amount: { ...decimal, description: 'The fee in the asset sent.' }, asset: assetId,
+          bps: { type: 'integer' }, amount: { ...decimal, description: 'The fee in asset (an estimate on routes that take it during the swap).' }, asset: { ...assetId, description: 'The asset sent, or the asset received on rift.' },
           recipient: { type: 'string' }, paid_by: route,
-          your_share_bps: { type: 'integer', description: 'The part of bps the route pays you (NEAR Intents keeps half; Relay pays all of it).' },
+          your_share_bps: { type: 'integer', description: 'The part of bps the route pays you (NEAR Intents keeps half; the other routes pay all of it).' },
           merit_share_bps: { type: 'integer', const: 0 },
         },
       },

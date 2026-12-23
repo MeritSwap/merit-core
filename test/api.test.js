@@ -275,13 +275,17 @@ describe('POST /api/v1/swaps and GET /api/v1/swaps/{id}', () => {
   })
   it('limits open swaps per connection', async () => {
     const e = env(), ip = freshIp()
+    // All but two of the hour's allowance is already used (the per-minute limit would stop 16 requests in a row)
+    const { openLimited, OPEN_MAX } = await import('../functions/api/[[path]].js')
+    expect(OPEN_MAX).toBe(16)
+    const url = new URL('https://meritswap.com/api/v1/swaps')
+    for (let i = 0; i < OPEN_MAX - 2; i++) expect(await openLimited(post('/api/v1/swaps', {}, ip), url)).toBe(false)
     const codes = []
-    for (let i = 0; i < 10; i++) {
+    for (let i = 0; i < 4; i++) {
       const r = await swapsH.onRequestPost({ request: post('/api/v1/swaps', { quote_id: await quoteId(e, { a: `0.1${i}` }), destination: ETH_ADDR, refund_address: BTC_ADDR }, ip), env: e })
       codes.push(r.status)
     }
-    expect(codes.filter((c) => c === 201)).toHaveLength(8)
-    expect(codes.slice(8)).toEqual([429, 429])
+    expect(codes).toEqual([201, 201, 429, 429])
   })
   it('does not open a swap that cannot be tracked', async () => {
     const e = { API_SECRET: 'x' }

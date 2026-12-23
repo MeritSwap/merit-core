@@ -193,11 +193,13 @@ describe('Rift swaps in the volume', () => {
     await expect(verifyDone(await rec('B'.repeat(24)), env)).resolves.toBe(null);
     await expect(verifyDone(await rec(null), env)).resolves.toBe(null);
   });
-  test('an order under another integrator, or carrying a fee, never counts', async () => {
+  test("an order under another integrator, or carrying more than an API app's 1% fee, never counts", async () => {
     mock(() => ({ ...delivered, integrator_id: 'otherapp' }));
     await expect(verifyDone(await rec(), env)).resolves.toBe(null);
-    mock(() => ({ ...delivered, integrator_fee_bps: 50 }));
+    mock(() => ({ ...delivered, integrator_fee_bps: 101 }));
     await expect(verifyDone(await rec(), env)).resolves.toBe(null);
+    mock(() => ({ ...delivered, integrator_fee_bps: 50 }));
+    await expect(verifyDone(await rec(), env)).resolves.toMatchObject({ ok: true });
   });
   test('an order paid into another address, or not delivered, never counts', async () => {
     mock(() => ({ ...delivered, deposit_address: 'bc1qother' }));

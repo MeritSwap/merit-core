@@ -67,22 +67,44 @@ export function riftEchoOk(echo, asked, asset) {
   return asset?.address ? e !== native : e === a;
 }
 
+// Integrator fee (public API only). Rift pays it to the app in the coin the user receives, in the payout itself, so the
+// recipient is an address on that chain: EVM or Bitcoin.
+const feeBody = (appFee) => (appFee ? { integrator_fee_bps: appFee.bps, integrator_fee_recipient: appFee.recipient } : {});
+// The fee in Rift's answer must be exactly the one asked for: no fee when none was asked for, else the same rate paid to
+// the same address. Returns a reason or "".
+function feeProblem(o, appFee) {
+  if (!appFee) return o.integrator_fee_bps || o.integrator_fee_recipient ? "carries a fee MeritSwap didn't ask for" : "";
+  return Number(o.integrator_fee_bps) === appFee.bps && sameAddr(o.integrator_fee_recipient, appFee.recipient) ? "" : "doesn't carry the integrator fee that was asked for";
+}
+// The amount the app is paid, as the quote's delivery step states it: about the asked rate of the output, never more.
+// Rift leaves a fee out that is too small to pay (Bitcoin's dust limit); such a quote isn't offered as one with a fee.
+function feePaid(q, appFee) {
+  const step = (Array.isArray(q.route) ? q.route : []).find((s) => s?.type === "delivery") || q.delivery;
+  const fee = Number(step?.integrator_fee), total = Number(step?.amount_in);
+  if (!(fee > 0)) throw new Error("The amount is too small for RIFT to pay the integrator fee.");
+  if (!(total > 0) || fee > (total * appFee.bps) / 10_000 * 1.0001) throw new Error("Security check failed: the integrator fee is higher than asked for. Nothing was sent.");
+  return to1e8(step.integrator_fee);
+}
+
 // Price comparison: "fast" mode gives each venue 1.5 s instead of up to 10 s, so a slow venue can't hold the Rift row
 // back (measured 2026-12-13: same price as "optimal" on BTC, USDT and SOL pairs). Opening an order uses the default
 // "optimal" quote, which the price check then compares with this one.
-export async function riftQuote({ from, to, amount }) {
+export async function riftQuote({ from, to, amount, appFee = null }) {
   const p = riftPair(from, to);
   if (!p) throw Object.assign(new Error("No Rift route for this pair"), { unsupported: true });
-  const q = await call("quote", { from: p.f, to: p.t, amount_in: String(amount), quote_mode: "fast" });
+  const q = await call("quote", { from: p.f, to: p.t, amount_in: String(amount), quote_mode: "fast", ...feeBody(appFee) });
   // A price for other coins than the ones asked for is never shown
   if (!riftEchoOk(q.from, p.f, from) || !riftEchoOk(q.to, p.t, to)) throw Object.assign(new Error("No Rift route for this pair"), { unsupported: true });
   const out = to1e8(q.estimated_amount_out);
   if (!(BigInt(out) > 0n)) throw new Error("Rift returned no price.");
-  // MeritSwap adds no fee: a quote carrying one (only possible if the request was changed on the way) is refused
-  if (q.integrator_fee_bps) throw new Error("Rift returned a quote with a fee MeritSwap didn't ask for.");
+  // MeritSwap adds no fee: a quote carrying one that wasn't asked for (the request was changed on the way) is refused
+  const problem = feeProblem(q, appFee);
+  if (problem) throw new Error(`Rift returned a quote that ${problem}.`);
+  const paid = appFee ? feePaid(q, appFee) : null;
   return {
     source: "rift",
     expected_amount_out: out,
+    ...(paid ? { appFeeOutE8: paid } : {}),
     fees: null, // venue and network costs are included in the rate
     total_swap_seconds: eta(from, to),
     amountInUsd: 0,
@@ -92,21 +114,24 @@ export async function riftQuote({ from, to, amount }) {
 }
 
 // Real swap: a fresh quote is turned into an order for the user's addresses, and every part of the order is checked
-export async function riftOpen({ from, to, amount, dest, refundAddr }) {
+export async function riftOpen({ from, to, amount, dest, refundAddr, appFee = null }) {
   if (!dest || !refundAddr) throw new Error("Recipient and refund addresses are required.");
   const p = riftPair(from, to);
   if (!p) throw new Error("No Rift route for this pair");
-  const q = await call("quote", { from: p.f, to: p.t, amount_in: String(amount) });
+  const q = await call("quote", { from: p.f, to: p.t, amount_in: String(amount), ...feeBody(appFee) });
   if (!UUID.test(q.id || "")) throw new Error("Rift didn't return a quote. Try again.");
   if (!riftEchoOk(q.from, p.f, from) || !riftEchoOk(q.to, p.t, to)) throw new Error("Security check failed: the swap's coins don't match. Nothing was sent.");
-  if (q.integrator_fee_bps) throw new Error("Security check failed: the quote carries a fee MeritSwap didn't ask for. Nothing was sent.");
+  const quoteFee = feeProblem(q, appFee);
+  if (quoteFee) throw new Error(`Security check failed: the quote ${quoteFee}. Nothing was sent.`);
+  if (appFee) feePaid(q, appFee);
   const o = await call("order", { quote_id: q.id, to_address: dest, refund_address: refundAddr });
   // Security: is the order for this quote, this recipient, this refund address, these assets and this amount?
   if (!UUID.test(o.id || "") || o.quote_id !== q.id) throw new Error("Security check failed: the order doesn't match the quote. Nothing was sent.");
   if (!sameAddr(o.to_address, dest)) throw new Error("Security check failed: the swap's recipient doesn't match yours. Nothing was sent.");
   if (!o.refund_address || !sameAddr(o.refund_address, refundAddr)) throw new Error("Security check failed: the swap's refund address doesn't match yours. Nothing was sent.");
   if (low(o.from) !== low(q.from) || low(o.to) !== low(q.to)) throw new Error("Security check failed: the swap's coins don't match. Nothing was sent.");
-  if (o.integrator_fee_bps || o.integrator_fee_recipient) throw new Error("Security check failed: the swap adds a fee MeritSwap didn't ask for. Nothing was sent.");
+  const orderFee = feeProblem(o, appFee);
+  if (orderFee) throw new Error(`Security check failed: the swap ${orderFee}. Nothing was sent.`);
   const want = Number(amount), got = Number(o.amount_in);
   if (!(got > 0) || Math.abs(got - want) > want * 1e-6) throw new Error("Security check failed: the deposit amount doesn't match. Nothing was sent.");
   if (!o.deposit_address) throw new Error("Rift didn't return a deposit address. Try again.");

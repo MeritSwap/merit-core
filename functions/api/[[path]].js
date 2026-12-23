@@ -135,20 +135,24 @@ function sameText(a, b) {
 // Prices and comparisons are never limited by this. Stops one connection from opening order after order without
 // paying (it burns our partner keys' standing with Houdini / NEAR and fills the swap records).
 // Counted in Cloudflare's cache (per data center, no KV quota) plus memory as a fallback.
-export const OPEN_MAX = 8
+export const OPEN_MAX = 16
 const OPEN_WINDOW = 3600_000
-// Chainflip RPC: read-only cf_* methods only (what the SDK calls), at most 20 per batch. Returns a reason or ''.
+// Chainflip RPC: read-only cf_* methods (what the SDK calls), and one deposit channel's record in Chainflip's chain state
+// (DepositChannelLookup in any chain's pallet, src/lib/chainflipchain.js), at most 20 per batch. Returns a reason or ''.
+const CF_CHANNEL_KEY = /^0x[0-9a-f]{32}db397b6d0226bbc6e7a5248767545cb6[0-9a-f]{56,120}$/
+const cfChannelRead = (m) => m.method === 'state_getStorage' && Array.isArray(m.params) && m.params.length === 1 && CF_CHANNEL_KEY.test(m.params[0])
 export function cfRpcProblem(method, body) {
   if (method !== 'POST' || !body) return 'method'
   let j
   try { j = JSON.parse(new TextDecoder().decode(body)) } catch { return 'body' }
   const list = Array.isArray(j) ? j : [j]
   if (!list.length || list.length > 20) return 'batch'
-  return list.every((m) => m && typeof m.method === 'string' && /^cf_[a-z_]{2,60}$/.test(m.method)) ? '' : 'rpc method'
+  return list.every((m) => m && typeof m.method === 'string' && (/^cf_[a-z_]{2,60}$/.test(m.method) || cfChannelRead(m))) ? '' : 'rpc method'
 }
 // Chainflip broker: exactly one call (the SDK sends it as a batch of one), opening a swap deposit channel, with no
-// commission and no affiliates, so our broker key can't be used to run someone else's paid swaps. Returns a reason or ''.
-export function cfBrokerProblem(method, body) {
+// commission and no affiliates, so our broker key can't be used to run someone else's paid swaps. Only the public API's
+// in-process calls (internal) may name one affiliate, an app's own account with at most 1%. Returns a reason or ''.
+export function cfBrokerProblem(method, body, internal = false) {
   if (method !== 'POST' || !body) return 'method'
   let j
   try { j = JSON.parse(new TextDecoder().decode(body)) } catch { return 'body' }
@@ -157,7 +161,11 @@ export function cfBrokerProblem(method, body) {
   if (j.method !== 'broker_request_swap_deposit_address' || !Array.isArray(j.params)) return 'rpc method'
   const commission = j.params[3], affiliates = j.params[6]
   if (commission != null && Number(commission) !== 0) return 'fees'
-  if (affiliates != null && !(Array.isArray(affiliates) && affiliates.length === 0)) return 'fees'
+  if (affiliates == null) return ''
+  if (!Array.isArray(affiliates)) return 'fees'
+  if (affiliates.length === 0) return ''
+  const a = affiliates[0]
+  if (!internal || affiliates.length !== 1 || !/^cF[1-9A-HJ-NP-Za-km-z]{45,48}$/.test(a?.account || '') || !Number.isInteger(a?.bps) || a.bps < 1 || a.bps > 100) return 'fees'
   return ''
 }
 function isOpen(service, path, body) {
@@ -233,7 +241,7 @@ const hasFee = (list) => Array.isArray(list) ? list.length > 0 : list != null
 export function outsideFeeProblem(service, path, method, body, search) {
   if (service === 'bob' && path === 'v4/get-quote' && new URLSearchParams(search).has('affiliates')) return 'fees'
   if (method !== 'POST' || !body) return ''
-  if (!['1click', 'relay', 'bob', 'rift'].includes(service)) return ''
+  if (!['1click', 'relay', 'bob', 'rift', 'layerswap'].includes(service)) return ''
   let j
   try { j = JSON.parse(new TextDecoder().decode(body)) } catch { return 'body' }
   if (!j || typeof j !== 'object') return 'body'
@@ -244,6 +252,8 @@ export function outsideFeeProblem(service, path, method, body, search) {
   }
   // Rift: no integrator fee and no other integrator name (the key already names Merit)
   if (service === 'rift') return j.integrator_fee_bps != null || j.integrator_fee_recipient != null || j.integrator_id != null ? 'fees' : ''
+  // Layerswap: no integrator fee, and never a sponsored fee (that would be charged to Merit's own account)
+  if (service === 'layerswap') return hasFee(j.integrator_fee_splits) || Number(j.fee_sponsorship_percentage || 0) !== 0 ? 'fees' : ''
   if (service === 'relay') return hasFee(j.appFees) ? 'fees' : j.referrer != null && j.referrer !== 'meritswap.com' ? 'referral' : ''
   if (service === 'bob' && path === 'v4/create-order') {
     const list = j.onramp?.affiliates
@@ -360,7 +370,7 @@ export async function onRequest({ request, env, params, waitUntil }) {
   const body = request.method === 'POST' ? await request.arrayBuffer() : undefined
   if (!internal && outsideFeeProblem(service, path, request.method, body, url0.search)) return json(403, 'This request is not allowed through meritswap.com.')
   if (service === 'cfrpc' && cfRpcProblem(request.method, body)) return json(403, 'This request is not allowed through meritswap.com.')
-  if (service === 'cfbroker' && cfBrokerProblem(request.method, body)) return json(403, 'This request is not allowed through meritswap.com.')
+  if (service === 'cfbroker' && cfBrokerProblem(request.method, body, internal)) return json(403, 'This request is not allowed through meritswap.com.')
   // Cancelling a limit order needs the token its creator received (see cancelToken)
   if (service === '1click' && /\/cancel$/.test(path)) {
     const id = path.split('/')[2] || ''

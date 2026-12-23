@@ -106,7 +106,16 @@ async function limits(f, t) {
   return call(`api/v2/limits?${qs}`);
 }
 
-export async function layerswapQuote({ from, to, amount, slippageBps }) {
+// Integrator fee (public API only): taken from the amount sent and paid by Layerswap to the app's address on Base.
+const feeBody = (appFee) => (appFee ? { integrator_fee_splits: [{ recipient: appFee.recipient, bps: appFee.bps }] } : {});
+// Layerswap's answer must carry exactly the fee asked for: one recipient at that rate, or none. Returns a reason or "".
+function feeProblem(o, appFee) {
+  const list = (Array.isArray(o?.integrator_fee_splits) ? o.integrator_fee_splits : []).filter((x) => Number(x?.bps) !== 0);
+  if (!appFee) return list.length || Number(o?.integrator_fee_bps) > 0 || Number(o?.integrator_fee) > 0 ? "carries a fee MeritSwap didn't ask for" : "";
+  return list.length === 1 && Number(list[0].bps) === appFee.bps && Number(o.integrator_fee_bps) === appFee.bps && sameAddr(list[0].recipient, appFee.recipient) ? "" : "doesn't carry the integrator fee that was asked for";
+}
+
+export async function layerswapQuote({ from, to, amount, slippageBps, appFee = null }) {
   const p = await layerswapPair(from, to);
   if (!p) { const e = new Error("No Layerswap route for this pair"); e.unsupported = true; throw e; }
   const { f, t } = p;
@@ -115,7 +124,13 @@ export async function layerswapQuote({ from, to, amount, slippageBps }) {
     amount: String(amount), use_deposit_address: "true", slippage: slip(slippageBps),
   });
   let d;
-  try { d = await call(`api/v2/quote?${qs}`); }
+  try {
+    // Only the POST form of the quote takes an integrator fee
+    d = appFee ? await call("api/v2/quote", {
+      source_network: f.network, source_token: f.token, destination_network: t.network, destination_token: t.token,
+      amount: Number(amount), use_deposit_address: true, refuel: false, slippage: slip(slippageBps), ...feeBody(appFee),
+    }) : await call(`api/v2/quote?${qs}`);
+  }
   catch (e) {
     if (e.code === "LESS_THAN_MIN_ERROR" || e.code === "GREATER_THAN_MAX_ERROR") {
       const l = await limits(f, t).catch(() => null);
@@ -126,6 +141,8 @@ export async function layerswapQuote({ from, to, amount, slippageBps }) {
   }
   const q = d?.quote;
   if (!(q?.receive_amount > 0)) throw new Error("Layerswap returned no price.");
+  const problem = feeProblem(q, appFee);
+  if (problem) throw new Error(`Layerswap returned a quote that ${problem}.`);
   const [h = 0, m = 0, s = 0] = String(q.avg_completion_time || "").split(":").map(Number);
   return {
     source: "layerswap",
@@ -139,7 +156,7 @@ export async function layerswapQuote({ from, to, amount, slippageBps }) {
 }
 
 // Real swap: Layerswap provides a deposit address for this swap. If the swap fails, the funds go back to the refund address.
-export async function layerswapOpen({ from, to, amount, dest, refundAddr, slippageBps }) {
+export async function layerswapOpen({ from, to, amount, dest, refundAddr, slippageBps, appFee = null }) {
   if (!dest || !refundAddr) throw new Error("Recipient and refund addresses are required.");
   const p = await layerswapPair(from, to);
   if (!p) throw new Error("No Layerswap route for this pair");
@@ -150,7 +167,7 @@ export async function layerswapOpen({ from, to, amount, dest, refundAddr, slippa
       source_network: f.network, source_token: f.token, destination_network: t.network, destination_token: t.token,
       amount: Number(amount), destination_address: dest, refund_address: refundAddr,
       use_deposit_address: true, use_new_deposit_address: true, refuel: false,
-      slippage: slip(slippageBps), reference_id: CONFIG.CLIENT_ID,
+      slippage: slip(slippageBps), reference_id: CONFIG.CLIENT_ID, ...feeBody(appFee),
     });
   } catch (e) { throw friendly(e); }
   const sw = d?.swap || {}, q = d?.quote || {};
@@ -158,6 +175,8 @@ export async function layerswapOpen({ from, to, amount, dest, refundAddr, slippa
   // Security: is the swap for the recipient, networks and amount we asked for?
   if (!sameAddr(sw.destination_address, dest)) throw new Error("Security check failed: the swap's recipient doesn't match yours. Nothing was sent.");
   if (sw.source_network?.name !== f.network || sw.destination_network?.name !== t.network) throw new Error("Security check failed: the swap's networks don't match. Nothing was sent.");
+  const fee = feeProblem(sw, appFee) || feeProblem(q, appFee);
+  if (fee) throw new Error(`Security check failed: the swap ${fee}. Nothing was sent.`);
   // Payout token: same symbol, and for a token the same contract (a symbol alone can be reused by another token)
   const dtok = sw.destination_token || {}, dt = dtok.symbol ?? (typeof sw.destination_token === "string" ? sw.destination_token : "");
   const dc = String(dtok.contract || "").toLowerCase(), wantC = String(to.address || "").toLowerCase();

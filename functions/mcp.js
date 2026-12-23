@@ -13,7 +13,7 @@ const MIDGARD = ['https://gateway.liquify.com/chain/thorchain_midgard/v2/', 'htt
 const TOOLS = [
   {
     name: 'get_swap_quotes',
-    description: 'Live cross-chain swap prices from THORChain, NEAR Intents, Relay, BOB Gateway, Layerswap and RIFT for native assets (BTC, ETH, SOL, XRP, ZEC, USDC, USDT and more), sorted best first, plus a meritswap.com link where the user enters their own address and confirms. MeritSwap adds 0% fee. Never returns deposit addresses: the human completes the swap on the site.',
+    description: 'Live cross-chain swap prices from THORChain, NEAR Intents, Relay, BOB Gateway, Layerswap, RIFT and Chainflip for native assets (BTC, ETH, SOL, XRP, ZEC, USDC, USDT and more), sorted best first, plus a meritswap.com link where the user enters their own address and confirms. MeritSwap adds 0% fee. Never returns deposit addresses: the human completes the swap on the site.',
     inputSchema: {
       type: 'object',
       properties: {

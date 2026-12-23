@@ -33,10 +33,10 @@ function memolessHaltedError(msg) {
 
 // Open a deposit channel for a route. amt: the amount going to that route (called separately for each part of a split).
 // q: the quote the user saw in the confirm window. The channel is returned only if it passed every check.
-// cf: { cfQuote, cfOpenChannel } from chainflip.js, only needed for the Chainflip route.
-// appFee: { recipient, bps } for an integrator fee asked through the API (NEAR Intents, Relay, THORChain and BOB Gateway); never set on meritswap.com.
+// cf: { cfQuote, cfOpenChannel } from chainflip.js (site) or chainflipapi.js (public API), only needed for the Chainflip route.
+// appFee: { recipient, bps } for an integrator fee asked through the API (any route); never set on meritswap.com.
 export async function openDeposit({ src, amt, q, from, to, dest, refundAddr, slippage, pause, gas = false, appFee = null }, cf = null) {
-  if (appFee && !["near", "relay", "thorchain", "bob"].includes(src)) throw new Error("This route can't carry an integrator fee.");
+  if (appFee && !["near", "relay", "thorchain", "bob", "rift", "chainflip", "layerswap"].includes(src)) throw new Error("This route can't carry an integrator fee.");
   if (isPaused(pause, src)) throw new Error("Swaps are temporarily paused. Please try again later.");
   const sane = (ch) => saneDeposit(ch, { chain: from.chain, dest, refundAddr });
   // Every route except THORChain (which rounds on purpose, handled below) must ask for exactly the confirmed amount
@@ -55,20 +55,20 @@ export async function openDeposit({ src, amt, q, from, to, dest, refundAddr, sli
     return { ...notWorse(exact(ch), q, slippage), ...base, quote: q, ...(conf ? { conf: true } : {}) };
   }
   if (src === "layerswap") {
-    const ch = minOutNotWorse(exact(await layerswapOpen({ from, to, amount: amt, dest, refundAddr, slippageBps: slippage })), q, slippage);
+    const ch = minOutNotWorse(exact(await layerswapOpen({ from, to, amount: amt, dest, refundAddr, slippageBps: slippage, appFee })), q, slippage);
     return { ...ch, ...base, quote: q };
   }
   // Rift: the order is opened from a fresh quote; that quote must not be below the minimum the user confirmed
-  if (src === "rift") return { ...notWorse(exact(await riftOpen({ from, to, amount: amt, dest, refundAddr })), q, slippage), ...base, quote: q };
+  if (src === "rift") return { ...notWorse(exact(await riftOpen({ from, to, amount: amt, dest, refundAddr, appFee })), q, slippage), ...base, quote: q };
   if (src === "chainflip") {
     if (!cf) throw new Error("This route isn't available here.");
     const { cfQuote, cfOpenChannel } = cf;
     // Open the channel with a fresh quote (price protection is set from this quote)
-    const cq = await cfQuote({ from, to, amount: amt });
+    const cq = await cfQuote({ from, to, amount: amt, ...(appFee ? { appFee } : {}) });
     if (cq.belowMinOnly) throw new Error(`Minimum for Chainflip is ${fmt8(Number(cq.recommended_min_amount_in) / 1e8)} ${from.symbol}`);
     // The fresh quote must not be below the minimum the user confirmed (same rule as every other route)
     notWorse({ expectedOut: Number(cq.expected_amount_out) / 1e8 }, q, slippage);
-    const ch = exact(await cfOpenChannel({ quote: cq, destAddress: dest, refundAddress: refundAddr, slippageBps: slippage }));
+    const ch = exact(await cfOpenChannel({ quote: cq, destAddress: dest, refundAddress: refundAddr, slippageBps: slippage, ...(appFee ? { appFee } : {}) }));
     return { ...ch, ...base, expectedOut: Number(cq.expected_amount_out) / 1e8, quote: cq };
   }
   if (src === "thorchain") {

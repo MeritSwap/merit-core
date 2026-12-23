@@ -11,15 +11,16 @@ import { relayQuote, relaySupportedIds, relayStatus, relayMetaSlim, relaySeed } 
 import { bobQuote, bobSupportedIds, bobStatus, bobRouteList, bobSeed } from "./bob";
 import { layerswapQuote, layerswapPair, layerswapSupportedIds, layerswapStatus, layerswapNetworksSlim, layerswapSeed } from "./layerswap";
 import { riftQuote, riftPair, riftAsset, riftStatus } from "./rift";
+import { cfApiQuote, cfApiOpenChannel, cfApiStatus, cfAsset, cfFeeAccount } from "./chainflipapi";
 import { openDeposit, isPaused } from "./deposit";
 import { isValidAddress } from "./address";
 
 // Routes that give the user a deposit address, so a swap can be opened without a wallet.
-// Maya needs a wallet, Chainflip is off, Houdini and NEAR Confidential belong to Private mode: none are in the API.
-export const API_ROUTES = ["thorchain", "near", "relay", "bob", "layerswap", "rift"];
-export const ROUTE_NAMES = { thorchain: "THORChain", near: "NEAR Intents", relay: "Relay", bob: "BOB Gateway", layerswap: "Layerswap", rift: "RIFT" };
+// Maya needs a wallet, Houdini and NEAR Confidential belong to Private mode: none are in the API.
+export const API_ROUTES = ["thorchain", "near", "relay", "bob", "layerswap", "rift", "chainflip"];
+export const ROUTE_NAMES = { thorchain: "THORChain", near: "NEAR Intents", relay: "Relay", bob: "BOB Gateway", layerswap: "Layerswap", rift: "RIFT", chainflip: "Chainflip" };
 // Every route except THORChain needs a refund address (THORChain refunds to the address the deposit came from).
-export const NEEDS_REFUND = new Set(["near", "relay", "bob", "layerswap", "rift"]);
+export const NEEDS_REFUND = new Set(["near", "relay", "bob", "layerswap", "rift", "chainflip"]);
 // RIFT doesn't lock the rate: it fills the order at the best price it finds when the deposit arrives, so the payout
 // can be a little above or below amount_out, and min_amount_out is only checked when the swap is opened.
 export const UNLOCKED_RATE = new Set(["rift"]);
@@ -73,20 +74,31 @@ const normId = (v) => String(v ?? "").trim().toUpperCase();
 // ---------- Integrator fee (API only) ----------
 // An app using the API can add its own fee of up to 1%. The route pays it straight to the app's address; MeritSwap takes
 // no share and never holds it. NEAR Intents (to a NEAR account), Relay (to an EVM claim address), THORChain (to a
-// THORName, in the swap memo) and BOB Gateway (to an EVM address, in USDT on Ethereum) can carry it.
+// THORName, in the swap memo), BOB Gateway (to an EVM address, in USDT on Ethereum), RIFT (in the coin the user receives,
+// to an EVM or Bitcoin address on its chain), Chainflip (to the account tied to an EVM address, in USDC) and Layerswap (to
+// an EVM address, on Base) carry it.
 export const FEE_MAX_BPS = 100;
-export const FEE_ROUTES = ["near", "relay", "thorchain", "bob"];
-const FEE_PARAM = { near: "fee_address", relay: "fee_address", thorchain: "fee_thorname", bob: "fee_address" };
+export const FEE_ROUTES = ["near", "relay", "thorchain", "bob", "rift", "chainflip", "layerswap"];
+const FEE_PARAM = { near: "fee_address", relay: "fee_address", thorchain: "fee_thorname", bob: "fee_address", rift: "fee_address", chainflip: "fee_address", layerswap: "fee_address" };
+const RIFT_FEE_EVM = new Set(["ETH", "BSC", "ARB", "BASE", "HOOD"]);
+// Why a route can't pay this caller's fee (shown in "unavailable")
+function feeMissing(route, fee, to) {
+  if (!FEE_ROUTES.includes(route)) return "This route can't carry an integrator fee.";
+  if (route === "rift" && to.chain === "BTC") return "Give fee_btc_address to use this route with a fee: RIFT pays it in the coin the user receives.";
+  if (route === "rift" && !RIFT_FEE_EVM.has(to.chain)) return `RIFT can't pay an integrator fee on ${to.chain}.`;
+  if (route === "chainflip" && fee.evm) return fee.chainflipError || "Your fee address has no Chainflip account yet. Register it as the payout address at chainflip-broker.io (free) to earn on this route.";
+  return `Give ${FEE_PARAM[route]} to use this route with a fee.`;
+}
 const NEAR_ACCOUNT_RE = /^(?=.{2,64}$)(?:(?:[a-z\d]+[-_])*[a-z\d]+\.)*(?:[a-z\d]+[-_])*[a-z\d]+$/;
 const isNearAccount = (s) => NEAR_ACCOUNT_RE.test(s) || /^[0-9a-f]{64}$/.test(s) || /^0x[0-9a-f]{40}$/.test(s);
 const isEvmAddress = (s) => /^0x[0-9a-fA-F]{40}$/.test(s) && !/^0x0{40}$/i.test(s);
 // { bps, near, evm, thorname } or null when no fee was asked for.
 // address: one EVM address for both NEAR Intents (a 0x NEAR Intents account, managed with the same EVM wallet) and Relay.
 // fee_near_account / fee_evm_address, when given, win over it.
-export function parseFee({ bps, near, evm, thorname, address }) {
+export function parseFee({ bps, near, evm, thorname, address, btc }) {
   const has = (v) => v !== undefined && v !== null && String(v).trim() !== "";
   if (!has(bps) || Number(bps) === 0) {
-    if (has(near) || has(evm) || has(thorname) || has(address)) throw bad("invalid_fee", "fee_address, fee_near_account, fee_evm_address and fee_thorname only apply with a fee_bps above 0.");
+    if (has(near) || has(evm) || has(thorname) || has(address) || has(btc)) throw bad("invalid_fee", "fee_address, fee_near_account, fee_evm_address, fee_btc_address and fee_thorname only apply with a fee_bps above 0.");
     return null;
   }
   const n = Number(bps);
@@ -98,16 +110,34 @@ export function parseFee({ bps, near, evm, thorname, address }) {
   if (evmAddr && !isEvmAddress(evmAddr)) throw bad("invalid_fee", "fee_evm_address must be a 0x EVM address.");
   const tn = has(thorname) ? String(thorname).trim().toLowerCase() : "";
   if (tn && !isThorName(tn)) throw bad("invalid_fee", "fee_thorname must be a THORName: 1 to 30 letters, digits, + _ or -.");
-  if (!nearAcct && !evmAddr && !tn) throw bad("invalid_fee", "With fee_bps, give fee_address (an EVM address: NEAR Intents, Relay and BOB Gateway pay it) and/or fee_thorname (THORChain pays it).");
-  return { bps: n, near: nearAcct || null, evm: evmAddr || null, thorname: tn || null };
+  const btcAddr = has(btc) ? String(btc).trim() : "";
+  if (btcAddr && (btcAddr.length > 66 || !isValidAddress("BTC", btcAddr))) throw bad("invalid_fee", "fee_btc_address must be a Bitcoin address.");
+  if (!nearAcct && !evmAddr && !tn && !btcAddr) throw bad("invalid_fee", "With fee_bps, give fee_address (an EVM address: NEAR Intents, Relay, BOB Gateway, Layerswap, RIFT and Chainflip pay it), fee_btc_address (RIFT pays it on swaps to BTC) and/or fee_thorname (THORChain pays it).");
+  return { bps: n, near: nearAcct || null, evm: evmAddr || null, thorname: tn || null, btc: btcAddr || null };
 }
 // The fee a route is asked to add, or null if that route can't pay this caller
-export function appFeeFor(route, fee) {
+export function appFeeFor(route, fee, to = null) {
   if (!fee) return null;
   if (route === "near" && fee.near) return { recipient: fee.near, bps: fee.bps };
-  if ((route === "relay" || route === "bob") && fee.evm) return { recipient: fee.evm, bps: fee.bps };
+  if ((route === "relay" || route === "bob" || route === "layerswap") && fee.evm) return { recipient: fee.evm, bps: fee.bps };
   if (route === "thorchain" && fee.thorname) return { recipient: fee.thorname, bps: fee.bps };
+  // RIFT pays on the chain of the coin received
+  if (route === "rift") {
+    const recipient = to?.chain === "BTC" ? fee.btc : RIFT_FEE_EVM.has(to?.chain) ? fee.evm : null;
+    return recipient ? { recipient, bps: fee.bps } : null;
+  }
+  if (route === "chainflip" && fee.chainflip) return { recipient: fee.chainflip, bps: fee.bps };
   return null;
+}
+// The fee as a signed quote carries it: one recipient, for the quote's own route
+export function feeFromQuote(route, bps, recipient, to) {
+  if (route === "chainflip") {
+    if (!Number.isInteger(bps) || bps < 1 || bps > FEE_MAX_BPS) throw bad("invalid_fee", "The fee in this quote isn't valid.");
+    return { bps, near: null, evm: null, thorname: null, btc: null, chainflip: recipient };
+  }
+  const btc = route === "rift" && to?.chain === "BTC";
+  return parseFee({ bps, near: route === "near" ? recipient : null, thorname: route === "thorchain" ? recipient : null, btc: btc ? recipient : null,
+    evm: route === "relay" || route === "bob" || route === "layerswap" || (route === "rift" && !btc) ? recipient : null });
 }
 
 // ---------- Cached route data (per server instance or browser tab) ----------
@@ -192,19 +222,21 @@ export function universe() {
     // RIFT: native coins and tokens (by contract) on the chains it serves. It needs no metadata; a pair it can't fill
     // is listed in unavailable when quoted.
     const rift = new Set(all.filter((a) => riftAsset(a)).map((a) => a.id));
+    // Chainflip: a fixed list of coins and contracts (chainflipapi.js); a pair it can't fill is listed in unavailable
+    const chainflip = new Set(all.filter((a) => cfAsset(a)).map((a) => a.id));
     const sendable = new Set((p.memoless || []).map((a) => a.id));
     const sendRoutes = (a) => [
       thorIds.has(a.id) && sendable.has(a.id) && "thorchain", near.has(a.id) && "near", relay.origin.has(a.id) && "relay",
-      a.id === "BTC.BTC" && bob.size > 0 && "bob", layerswap.has(a.id) && "layerswap", rift.has(a.id) && "rift",
+      a.id === "BTC.BTC" && bob.size > 0 && "bob", layerswap.has(a.id) && "layerswap", rift.has(a.id) && "rift", chainflip.has(a.id) && "chainflip",
     ].filter(Boolean);
     const receiveRoutes = (a) => [
-      thorIds.has(a.id) && "thorchain", near.has(a.id) && "near", relay.dest.has(a.id) && "relay", bob.has(a.id) && "bob", layerswap.has(a.id) && "layerswap", rift.has(a.id) && "rift",
+      thorIds.has(a.id) && "thorchain", near.has(a.id) && "near", relay.dest.has(a.id) && "relay", bob.has(a.id) && "bob", layerswap.has(a.id) && "layerswap", rift.has(a.id) && "rift", chainflip.has(a.id) && "chainflip",
     ].filter(Boolean);
     const assets = all
       .map((a) => ({ ...a, send: sendRoutes(a), receive: receiveRoutes(a) }))
       .filter((a) => a.send.length || a.receive.length)
       .sort((x, y) => (y.depthUSD || 0) - (x.depthUSD || 0));
-    return { assets, byId: new Map(assets.map((a) => [a.id, a])), thorIds, sendable, near, relay, bob, rift, layerswapReady: !!p.layerswap };
+    return { assets, byId: new Map(assets.map((a) => [a.id, a])), thorIds, sendable, near, relay, bob, rift, chainflip, layerswapReady: !!p.layerswap };
   });
 }
 
@@ -235,6 +267,7 @@ export async function routesFor(from, to) {
   if (from.id === "BTC.BTC" && u.bob.has(to.id)) out.push("bob");
   if (u.layerswapReady && (await settle(layerswapPair(from, to), null))) out.push("layerswap");
   if (u.rift.has(from.id) && u.rift.has(to.id) && riftPair(from, to)) out.push("rift");
+  if (from.id !== to.id && u.chainflip.has(from.id) && u.chainflip.has(to.id)) out.push("chainflip");
   return out;
 }
 
@@ -243,7 +276,7 @@ const minMessage = (e8, from) => `Below this route's minimum of ${fromE8(e8)} ${
 
 // One route's price for the pair, normalised: { expectedE8, seconds } or a thrown error with a short reason.
 async function routeQuote(route, { from, to, amount, slippageBps, fee }) {
-  const appFee = appFeeFor(route, fee);
+  const appFee = appFeeFor(route, fee, to);
   if (route === "thorchain") {
     const ib = await settle(inbound(), {});
     const halted = [from.chain, to.chain].find((c) => ib[c]?.halted || ib[c]?.chain_trading_paused);
@@ -257,25 +290,31 @@ async function routeQuote(route, { from, to, amount, slippageBps, fee }) {
   const q = route === "near" ? await nearQuote({ from, to, amount, slippageBps, appFee })
     : route === "relay" ? await relayQuote({ from, to, amount, appFee })
     : route === "bob" ? await bobQuote({ from, to, amount, slippageBps, appFee })
-    : route === "rift" ? await riftQuote({ from, to, amount })
-    : await layerswapQuote({ from, to, amount, slippageBps });
+    : route === "rift" ? await riftQuote({ from, to, amount, appFee })
+    : route === "chainflip" ? await cfApiQuote({ from, to, amount, appFee })
+    : await layerswapQuote({ from, to, amount, slippageBps, appFee });
   if (q.belowMinOnly) throw new Error(minMessage(q.recommended_min_amount_in, from));
-  return { expectedE8: BigInt(q.expected_amount_out || 0), seconds: Number(q.total_swap_seconds) || null, ...(appFee ? { feeShareBps: q.appFeeShareBps ?? appFee.bps } : {}) };
+  return { expectedE8: BigInt(q.expected_amount_out || 0), seconds: Number(q.total_swap_seconds) || null, ...(appFee ? { feeShareBps: q.appFeeShareBps ?? appFee.bps, ...(q.appFeeOutE8 ? { feeOutE8: q.appFeeOutE8 } : {}) } : {}) };
 }
 
 // Prices from every API route for one swap, best first. Routes that can't quote are listed with the reason.
 export async function quoteAll({ from, to, amount, slippageBps, pause, fee = null }) {
   if (from.id === to.id) throw bad("same_asset", "from and to must be different assets.");
   const routes = await routesFor(from, to);
+  // Chainflip pays to an account: the one tied to the app's EVM address, if it has one
+  if (fee?.evm && !fee.chainflip && routes.includes("chainflip") && !isPaused(pause, "chainflip")) {
+    try { fee = { ...fee, chainflip: await withTimeout(cached(`cf-fee|${fee.evm.toLowerCase()}`, 5 * 60_000, () => cfFeeAccount(fee.evm)), 6000) }; } catch { fee = { ...fee, chainflipError: "Chainflip's account list is unavailable right now, so the fee can't be added." }; }
+  }
   const results = await Promise.all(routes.map(async (route) => {
     if (pause?.region?.includes(route)) return { route, error: "Not available in your region." };
     if (isPaused(pause, route)) return { route, error: "Paused by MeritSwap right now." };
     // With an integrator fee, only routes that can pay it are priced, so every quote returned carries the fee
-    if (fee && !appFeeFor(route, fee)) return { route, error: FEE_ROUTES.includes(route) ? `Give ${FEE_PARAM[route]} to use this route with a fee.` : "This route can't carry an integrator fee." };
+    const appFee = appFeeFor(route, fee, to);
+    if (fee && !appFee) return { route, error: feeMissing(route, fee, to) };
     try {
       const r = await withTimeout(routeQuote(route, { from, to, amount, slippageBps, fee }), QUOTE_TIMEOUT_MS);
       if (!(r.expectedE8 > 0n)) return { route, error: "No price for this amount." };
-      return { route, ...r };
+      return { route, ...r, ...(appFee ? { feeRecipient: appFee.recipient } : {}) };
     } catch (e) {
       return { route, error: String(e?.message || "Unavailable").slice(0, 200) };
     }
@@ -309,11 +348,11 @@ export async function openSwap({ route, from, to, amount, slippageBps, expectedE
   if (pause?.region?.includes(route)) throw new ApiError(403, "region_unavailable", "This route isn't available in your region.");
   if (isPaused(pause, route)) throw new ApiError(503, "route_paused", "This route is paused right now. Request a new quote.");
   if (!(await routesFor(from, to)).includes(route)) throw new ApiError(409, "route_unavailable", "This route can't carry the pair right now. Request a new quote.");
-  const appFee = appFeeFor(route, fee);
+  const appFee = appFeeFor(route, fee, to);
   if (fee && !appFee) throw new ApiError(400, "fee_not_supported", "This route can't carry the integrator fee in this quote.");
   let ch;
   try {
-    ch = await openDeposit({ src: route, amt: amount, q: { expected_amount_out: String(expectedE8) }, from, to, dest, refundAddr: refund, slippage: slippageBps, pause, appFee });
+    ch = await openDeposit({ src: route, amt: amount, q: { expected_amount_out: String(expectedE8) }, from, to, dest, refundAddr: refund, slippage: slippageBps, pause, appFee }, { cfQuote: cfApiQuote, cfOpenChannel: cfApiOpenChannel });
   } catch (e) {
     const msg = String(e?.message || "The route couldn't open the swap.").slice(0, 300);
     // 422, not 502: Cloudflare swaps a 502 for its own HTML page, so callers would never see this message
@@ -347,6 +386,9 @@ export async function swapStatus(o) {
   else if (route === "bob") st = await bobStatus(o.id, o.to);
   else if (route === "layerswap") st = await layerswapStatus(o.id);
   else if (route === "rift") st = await riftStatus(o.id, { to: o.to, dest: o.dest, expectedOut: o.expectedOut, since: o.createdAt });
+  else if (route === "chainflip") {
+    try { st = await cfApiStatus(o.id, { to: o.to, dest: o.dest, createdAt: o.createdAt }); } catch { throw new ApiError(503, "unavailable", "Chainflip's status is unavailable right now. Please try again shortly."); }
+  }
   else if (route === "thorchain") {
     const a = await findSwap({ destination: o.dest, fromAsset: o.from?.id, toAsset: o.to?.id, since: o.createdAt || 0 });
     // Only a swap of this record's own amount counts (another swap to the same address must not be reported)

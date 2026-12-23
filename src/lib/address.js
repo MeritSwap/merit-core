@@ -166,3 +166,21 @@ export function sameAddr(a, b) {
   if (x === y) return true;
   return x.toLowerCase() === y.toLowerCase() && caseless(x) && caseless(y);
 }
+
+export const base58Bytes = (s) => b58decode(s);
+
+// An address as the raw bytes a chain stores: EVM and Tron 20 bytes, Solana 32, Bitcoin { type, hash }. null if the
+// address isn't valid for the chain or its form isn't covered. Used to compare with on-chain records byte by byte.
+export function addressBytes(chain, address) {
+  const a = String(address || "").trim();
+  if (!isValidAddress(chain, a)) return null;
+  if (EVM.test(a)) return Uint8Array.from(a.slice(2).match(/../g), (h) => parseInt(h, 16));
+  if (chain === "TRON") return b58check(a).slice(1);
+  if (chain === "SOL") return b58decode(a);
+  if (chain !== "BTC") return null;
+  const d = bech32decode(a);
+  if (!d) { const p = b58check(a); return p ? { type: p[0] === 5 ? "p2sh" : "p2pkh", hash: p.slice(1) } : null; }
+  const hash = Uint8Array.from(from5bits(d.data.slice(1))), ver = d.data[0];
+  const type = ver === 0 ? (hash.length === 20 ? "p2wpkh" : "p2wsh") : ver === 1 && hash.length === 32 ? "taproot" : null;
+  return type ? { type, hash } : null;
+}

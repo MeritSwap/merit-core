@@ -1,5 +1,5 @@
 // RIFT in the public API (/api/v1): it is offered for the pairs it can carry, its quotes say the rate isn't locked,
-// it needs a refund address, it never carries an integrator fee, and its order states map to API states.
+// it needs a refund address, it carries an integrator fee only as asked for (see api-fees.test.js), and its order states map to API states.
 import { describe, it, expect, beforeAll, afterEach, vi } from 'vitest'
 
 const engine = await import('../src/lib/engine.js')
@@ -37,7 +37,7 @@ describe('RIFT as an API route', () => {
     expect(list.find((a) => a.id === 'DOGE.DOGE')?.send || []).not.toContain('rift')
   })
 
-  it('prices a pair through the RIFT proxy and never with a fee', async () => {
+  it('prices a pair through the RIFT proxy and refuses one that lacks the fee asked for', async () => {
     const seen = []
     globalThis.fetch = async (url, init) => {
       seen.push(String(url))
@@ -53,10 +53,12 @@ describe('RIFT as an API route', () => {
     expect(r.expectedE8).toBe(301234567n)
     expect(seen.some((u) => u.includes('/api/rift/quote'))).toBe(true)
 
+    // An answer without the fee that was asked for is never offered as a quote with a fee
     const fee = engine.parseFee({ bps: 30, address: ETH_ADDR })
+    globalThis.fetch = async () => json({ from: 'bitcoin.btc', to: 'ethereum.eth', estimated_amount_out: '3.01234567', route: [] })
     const withFee = await engine.quoteAll({ from: BTC, to: ETH, amount: '0.1', slippageBps: 100, fee })
     expect(withFee.quotes.find((q) => q.route === 'rift')).toBeUndefined()
-    expect(withFee.unavailable.find((u) => u.route === 'rift').reason).toMatch(/can't carry an integrator fee/)
+    expect(withFee.unavailable.find((u) => u.route === 'rift').reason).toMatch(/doesn't carry the integrator fee/)
   })
 
   it('refuses a RIFT quote that carries a fee MeritSwap did not ask for', async () => {
@@ -66,11 +68,11 @@ describe('RIFT as an API route', () => {
     expect(unavailable.find((u) => u.route === 'rift').reason).toMatch(/fee/)
   })
 
-  it('signs RIFT quotes but rejects a signed RIFT quote with an integrator fee', async () => {
+  it('signs RIFT quotes, with a fee of at most 1%', async () => {
     const env = { API_SECRET: 'test-secret-value' }
     const ok = await apiv1.signQuote(env, { v: 1, r: 'rift', f: 'BTC.BTC', t: 'ETH.ETH', a: '0.1', s: 100, o: '301234567', x: Date.now() + 60_000 })
     expect((await apiv1.readQuote(env, ok)).r).toBe('rift')
-    const withFee = await apiv1.signQuote(env, { v: 1, r: 'rift', f: 'BTC.BTC', t: 'ETH.ETH', a: '0.1', s: 100, o: '301234567', x: Date.now() + 60_000, fb: 30, fr: ETH_ADDR })
+    const withFee = await apiv1.signQuote(env, { v: 1, r: 'rift', f: 'BTC.BTC', t: 'ETH.ETH', a: '0.1', s: 100, o: '301234567', x: Date.now() + 60_000, fb: 101, fr: ETH_ADDR })
     await expect(apiv1.readQuote(env, withFee)).rejects.toThrow(/isn't valid/)
   })
 

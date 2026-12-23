@@ -1,10 +1,12 @@
-import { sameAddr } from "./address";
+import { cfCheckChannel } from "./chainflipapi";
 import { CONFIG } from "../config";
 import { qrDataUrl } from "./qr";
 
 // Chainflip: wallet-free "deposit channel" swaps. The official SDK is loaded on first use (so it doesn't slow down page load).
 // Mainnet is selected explicitly: the SDK defaults to testnet. Channels are opened through MeritSwap's own broker
 // (Chainflip Broker as a Service, reached through our proxy so the key stays server-side), with no commission.
+export { cfCheckChannel }; // the channel check, shared with the public API
+
 let sdkPromise = null;
 
 // Some SDK sub-packages use Node's Buffer; it's missing in the browser, so we add it before loading
@@ -138,7 +140,6 @@ export async function cfOpenChannel({ quote, destAddress, refundAddress, slippag
   };
 }
 
-const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
 // A deposit channel's status, read from Chainflip (used to check tracking links opened from elsewhere).
 // false if Chainflip doesn't know this channel id, null if it can't be reached.
 export async function cfChannelStatus(id) {
@@ -147,32 +148,6 @@ export async function cfChannelStatus(id) {
   if (!s) return null;
   try { return (await s.getStatusV2({ id: String(id) })) || null; }
   catch (e) { return /not found|404/i.test(e?.message || "") ? false : null; }
-}
-
-// A channel opened through the broker shows up in Chainflip's swap service only once it is indexed, usually 10 to 20 s
-// later and longer when the chain is busy: it is looked up for up to about 45 s before giving up (fail closed).
-export async function cfCheckChannel(s, r, { quote, destAddress, refundAddress, slippageBps }, tries = 16, wait = 3000) {
-  let st = null;
-  for (let i = 0; i < tries && !st?.depositChannel; i++) {
-    if (i) await sleep(wait);
-    st = await s.getStatusV2({ id: r.depositChannelId }).catch(() => null);
-  }
-  const bad = (why) => new Error(`Security check failed: ${why}. Nothing was sent.`);
-  const dc = st?.depositChannel;
-  if (!dc) throw bad("Chainflip couldn't confirm the new channel");
-  if (!sameAddr(dc.depositAddress, r.depositAddress)) throw bad("the channel's deposit address doesn't match");
-  if (!sameAddr(st.destAddress, destAddress)) throw bad("the channel's recipient doesn't match yours");
-  const fok = st.fillOrKillParams || dc.fillOrKillParams;
-  if (!sameAddr(fok?.refundAddress, refundAddress)) throw bad("the channel's refund address doesn't match yours");
-  const q = quote.raw || {};
-  const up = (x) => String(x ?? "").toUpperCase();
-  if (up(st.srcAsset) !== up(q.srcAsset?.asset) || up(st.srcChain) !== up(q.srcAsset?.chain)
-    || up(st.destAsset) !== up(q.destAsset?.asset) || up(st.destChain) !== up(q.destAsset?.chain)) throw bad("the channel swaps different coins");
-  // Price protection: the channel's minimum price must not be lower than the quote minus the user's slippage
-  const rate = (Number(quote.expected_amount_out) / 1e8) / (Number(q.depositAmount) / 10 ** Number(quote.srcDecimals));
-  const minPrice = Number(fok?.minPrice);
-  if (rate > 0 && !(minPrice >= rate * (1 - slippageBps / 10000) * 0.98)) throw bad("the channel's price protection is lower than you set");
-  return st;
 }
 
 // Status: converted to the { status, type, in, out } format the UI expects; null if no deposit

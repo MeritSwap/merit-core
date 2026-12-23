@@ -72,9 +72,9 @@ export function limited(request, max) {
 }
 
 // New swap records per IP per hour (counted in Cloudflare's cache per data center, plus memory as a fallback). A real
-// user opens at most a few swaps an hour (deposit addresses are capped at 8 per hour); this stops one connection from
+// user opens at most a few swaps an hour (deposit addresses are capped at 16 per hour); this stops one connection from
 // filling the KV store and its daily write quota with made-up records.
-export const RECORD_MAX = 20
+export const RECORD_MAX = 30
 const recs = new Map()
 export async function recordLimited(request) {
   const ip = request.headers.get('cf-connecting-ip') || 'unknown', now = Date.now()
@@ -284,8 +284,8 @@ export async function verifyDone(o, env, created = 0) {
     const j = await getJson([`https://api.rift.trade/order/${o.i}`], { 'x-api-key': k })
     // Security: Rift's own record of this order, paid into this record's deposit address
     if (j?.id !== o.i || j.status !== 'delivered' || String(j.deposit_address || '').toLowerCase() !== String(o.a || '').toLowerCase()) return null
-    // Opened under Merit's key (Rift names the key's integrator "meritswap") and with no fee for anyone
-    if (j.integrator_id !== 'meritswap' || j.integrator_fee_bps) return null
+    // Opened under Merit's key (Rift names the key's integrator "meritswap"); a fee can only be an API app's own, at most 1%
+    if (j.integrator_id !== 'meritswap' || Number(j.integrator_fee_bps || 0) > 100) return null
     return { ok: true, usd: await riftUsd(j, k), ref: `rift:${o.i}`, tx: txs(j.deposit_tx, j.payout_tx) }
   }
   return null // chainflip: not counted if it can't be verified

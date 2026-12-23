@@ -209,7 +209,10 @@ export async function nearStatus(depositAddress, depositMemo) {
     in: [{ txID: inTx?.hash || "" }],
     out: [{ txID: outTx?.hash || "" }],
     explorer: `https://explorer.near-intents.org/transactions/${encodeURIComponent(depositAddress)}`,
+    // Less than the quoted amount arrived: the swap doesn't start
     partial: st.status === "INCOMPLETE_DEPOSIT",
+    arrived: Number(d.depositedAmountFormatted) || 0,
+    refunded: Number(d.refundedAmountFormatted) || 0,
     outAmount: d.amountOutFormatted ? Number(d.amountOutFormatted) : undefined,
   };
 }
