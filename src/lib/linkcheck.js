@@ -5,6 +5,7 @@
 import { CONFIG } from "../config";
 import { sameAddr } from "./address";
 import { memoHasDest } from "./guard";
+import { isActiveThorVault } from "./verify";
 import { tokens as nearTokens, match as nearMatch } from "./near";
 
 const read = async (url, opts) => {
@@ -130,7 +131,8 @@ async function chainflipChannel(ch) {
 }
 
 // THORChain wallet-free: the reference saved in the link is looked up again. The registered memo must pay the
-// link's recipient and the vault address must match. Older links have no reference and can't be checked.
+// link's recipient and the address must be an active THORChain vault (not always the one offered now: THORChain
+// rotates between its active vaults). Older links have no reference and can't be checked.
 async function thorReference(ch) {
   // Every wallet-free deposit MeritSwap opens carries its reference: a link without one can't be a real one
   if (!ch.reference || !ch.from?.id) return false;
@@ -140,7 +142,7 @@ async function thorReference(ch) {
   });
   const d = j?.data;
   if (!ok || !d?.inbound_address || !d?.memo) return status >= 400 && status < 500 ? false : null;
-  if (!sameAddr(d.inbound_address, ch.address)) return false;
   try { memoHasDest(d.memo, ch.dest); } catch { return false; }
-  return true;
+  if (sameAddr(d.inbound_address, ch.address)) return true;
+  return await isActiveThorVault({ chain: ch.from.chain, address: ch.address });
 }

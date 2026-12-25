@@ -62,6 +62,21 @@ describe('verifyLink', () => {
     stub([[/swaps\//, 200, { data: { swap: { destination_address: DEST } } }]]);
     expect(await verifyLink(link({ source: 'layerswap', id }))).toBe(null);
   });
+  test('THORChain: a vault that is active but not the one offered now is confirmed, any other address is fake', async () => {
+    const th = link({ source: 'thorchain', address: 'bc1qvaulttwo', from: { id: 'BTC.BTC', symbol: 'BTC', chain: 'BTC' }, reference: '12345' });
+    const pre = (dest) => [/preflight$/, 200, { data: { inbound_address: 'bc1qvaultone', memo: `=:e:${dest}:1/1/0:merit:0` } }];
+    const vaults = (...list) => list.map((address) => ({ status: 'ActiveVault', addresses: [{ chain: 'BTC', address }] }));
+    const net = (dest, one, two) => vi.stubGlobal('fetch', async (url) => {
+      const u = String(url), host = u.includes('/api/thornode2/') ? 'second.example' : '';
+      const body = u.endsWith('/preflight') ? pre(dest)[2] : host ? two : one;
+      return { status: body ? 200 : 500, ok: !!body, headers: { get: () => host }, json: async () => body || {} };
+    });
+    net(DEST, vaults('bc1qvaultone', 'bc1qvaulttwo'), vaults('bc1qvaultone', 'bc1qvaulttwo')); expect(await verifyLink(th)).toBe(true);
+    net(DEST, vaults('bc1qvaultone', 'bc1qvaulttwo'), vaults('bc1qvaultone')); expect(await verifyLink(th)).toBe(false);
+    net(DEST, vaults('bc1qvaultone'), vaults('bc1qvaultone')); expect(await verifyLink(th)).toBe(false);
+    net(EVIL, vaults('bc1qvaultone', 'bc1qvaulttwo'), vaults('bc1qvaultone', 'bc1qvaulttwo')); expect(await verifyLink(th)).toBe(false);
+    net(DEST, vaults('bc1qvaultone', 'bc1qvaulttwo'), null); expect(await verifyLink(th)).toBe(null);
+  });
   test('THORChain: the registered memo must pay the link\'s recipient', async () => {
     const th = (over) => link({ source: 'thorchain', address: 'bc1qvault', from: { id: 'BTC.BTC', symbol: 'BTC', chain: 'BTC' }, reference: '12345', ...over });
     stub([[/preflight/, 200, { data: { inbound_address: 'bc1qvault', memo: `=:ETH.ETH:${EVIL}:0` } }]]);
@@ -69,7 +84,7 @@ describe('verifyLink', () => {
     stub([[/preflight/, 200, { data: { inbound_address: 'bc1qvault', memo: `=:ETH.ETH:${DEST}:0` } }]]);
     expect(await verifyLink(th())).toBe(true);
     stub([[/preflight/, 200, { data: { inbound_address: 'bc1qother', memo: `=:ETH.ETH:${DEST}:0` } }]]);
-    expect(await verifyLink(th())).toBe(false);
+    expect(await verifyLink(th())).toBe(null); // the vault lists can't be read here
     expect(await verifyLink(th({ reference: undefined }))).toBe(false);
   });
   test('NEAR: a refund address that isn\'t the link\'s is fake, and a link must name it', async () => {

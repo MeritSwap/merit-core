@@ -114,7 +114,7 @@ const EXTRA = {
   "btc-to-usdt": [
     { h: "Which USDT you receive", p: [
       "This page pays out USDT on Ethereum (ERC-20). In the swap you can pick another network for USDT instead, such as Tron, BNB Chain or Solana; transfers on those networks usually cost far less to move later. Make sure your receiving address matches the network you choose.",
-      "Routes that quote BTC → USDT include THORChain, NEAR Intents, RIFT, Relay and BOB Gateway, depending on the network. MeritSwap compares whichever ones support your choice.",
+      "Routes that quote BTC → USDT include THORChain, NEAR Intents, RIFT, Relay, Chainflip and BOB Gateway, depending on the network. MeritSwap compares whichever ones support your choice.",
     ] },
     { h: "Picking the USDT network", p: [
       "USDT on Tron is cheap to move and widely accepted by exchanges and payment apps. USDT on Ethereum is the most widely supported in DeFi, but sending it later costs more in network fees. BNB Chain and Solana sit in between. Pick the network where you'll use the USDT, and paste an address from that same network.",
@@ -559,7 +559,7 @@ export function pairContent(p) {
       [`Do I need an account to swap ${A.sym} to ${B.sym}?`, `No. There is no sign-up, email or KYC on MeritSwap. You only need ${B.addr} to receive ${B.sym} and a self-custody wallet holding ${A.sym}.`],
       [`Which route gives the best ${A.sym} to ${B.sym} rate?`, `It changes from minute to minute. MeritSwap asks each route that supports the pair for a quote on your exact amount and puts the best one first.`],
       [`Is it a native swap?`, `Yes. You send native ${A.sym} on ${A.net} and receive native ${B.sym} on ${B.net}. There are no wrapped tokens to unwind.`],
-      [`What happens if the swap can't complete?`, `The route refunds your ${A.sym}: THORChain and Maya return it to the address you sent from, while NEAR Intents, Relay, BOB Gateway, Layerswap and RIFT return it to the refund address you entered.`],
+      [`What happens if the swap can't complete?`, `The route refunds your ${A.sym}: THORChain and Maya return it to the address you sent from, while NEAR Intents, Relay, Chainflip, BOB Gateway, Layerswap and RIFT return it to the refund address you entered.`],
       ...(B.sym === "ZEC" ? [[`Can I receive shielded ZEC?`, `Yes. Paste a shielded Zcash address (starting with u1) and MeritSwap routes the swap through NEAR Intents, which pays out straight into the shielded pool. Your ${A.sym} deposit is still public on ${A.net}, and the payout amount and timing can be matched with it, so for extra privacy wait a while before spending from that address.`]] : []),
       ...(A.sym === "ZEC" ? [[`Can I send from a shielded wallet?`, `Yes, on the NEAR Intents route: send to the one-time deposit address from your shielded wallet and enter a refund address (a shielded u1 address works). THORChain and Maya refund to the address you sent from, which a shielded sender doesn't have, so use NEAR Intents for shielded deposits.`]] : []),
     ],
@@ -674,6 +674,6 @@ export function pairGroups() {
 }
 export function pairsStaticHtml() {
   const e = (t) => String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-  return `<main class="pair-static"><h1>Crypto swap pairs</h1><p>Swap native coins across chains. Every pair compares THORChain, Maya, NEAR Intents, RIFT, Relay, BOB Gateway and Layerswap live, with 0% added fee. Monero (XMR) pairs use Private mode, powered by Houdini.</p><p>Guides by coin: <a href="/monero">Monero (XMR) swaps</a> · <a href="/zcash">Zcash (ZEC) swaps</a></p>`
+  return `<main class="pair-static"><h1>Crypto swap pairs</h1><p>Swap native coins across chains. Every pair compares THORChain, Maya, NEAR Intents, RIFT, Relay, Chainflip, BOB Gateway and Layerswap live, with 0% added fee. Monero (XMR) pairs use Private mode, powered by Houdini.</p><p>Guides by coin: <a href="/monero">Monero (XMR) swaps</a> · <a href="/zcash">Zcash (ZEC) swaps</a></p>`
     + pairGroups().map((g) => `<h2>Swap ${e(g.coin.name)} (${e(g.coin.sym)})</h2><ul>${g.pairs.map((p) => `<li><a href="/swap/${p.slug}">Swap ${e(p.from.sym)} to ${e(p.to.sym)}</a></li>`).join("")}</ul>`).join("") + `</main>`;
 }

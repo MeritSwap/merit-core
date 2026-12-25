@@ -54,6 +54,22 @@ export async function verifyThorAddress({ chain, address, router }) {
   check(fromVaults(a.data, chain), fromVaults(b.data, chain), address, router);
 }
 
+// THORChain runs several active vaults at once and rotates which one it hands out, so an open deposit can name a
+// different vault than the one offered now. true/false: whether both independent nodes list this address as an active
+// vault. null: they couldn't both be asked.
+export async function isActiveThorVault({ chain, address }) {
+  try {
+    const [a, b] = await Promise.all([
+      sourced("https://gateway.liquify.com/chain/thorchain_api/thorchain/vaults/asgard").catch(() => sourced(`${CONFIG.THORNODE}/thorchain/vaults/asgard`)),
+      sourced("/api/thornode2/thorchain/vaults/asgard"),
+    ]);
+    if (!a.host || !b.host || a.host === b.host) return null;
+    const x = fromVaults(a.data, chain).addrs, y = fromVaults(b.data, chain).addrs, ad = lc(address);
+    if (!x.size || !y.size) return null;
+    return !!ad && x.has(ad) && y.has(ad);
+  } catch { return null; }
+}
+
 // Maya: MAYANode vault list + Maya Midgard's inbound list (two separate services)
 export async function verifyMayaAddress({ chain, address, router }) {
   let a, b;
