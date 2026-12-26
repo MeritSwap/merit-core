@@ -20,6 +20,19 @@ export async function mayaPools() {
     .filter((a) => a.depthUSD >= 1000);
 }
 
+// MAYAName tag at 0%: names MeritSwap in the swap's memo, so the swap can be shown to be ours. It costs the user nothing.
+// If the name isn't registered (or has expired), the quote is asked again without it, and the tag rests for 10 minutes.
+let untaggedUntil = 0;
+async function taggedQuote(p) {
+  if (CONFIG.MAYANAME && Date.now() > untaggedUntil) {
+    const t = new URLSearchParams(p);
+    t.set("affiliate", CONFIG.MAYANAME); t.set("affiliate_bps", "0");
+    try { return await get(`${CONFIG.MAYANODE}/quote/swap?${t}`); }
+    catch (e) { if (!/mayaname|affiliate/i.test(e.message || "")) throw e; untaggedUntil = Date.now() + 600_000; }
+  }
+  return get(`${CONFIG.MAYANODE}/quote/swap?${p}`);
+}
+
 // Price quote; amounts in 1e8 base like THORChain
 export async function mayaQuote({ from, to, amount, dest }) {
   const p = new URLSearchParams({
@@ -27,7 +40,7 @@ export async function mayaQuote({ from, to, amount, dest }) {
     streaming_interval: "1", streaming_quantity: "0",
   });
   if (dest) p.set("destination", dest);
-  const q = await get(`${CONFIG.MAYANODE}/quote/swap?${p}`);
+  const q = await taggedQuote(p);
   return { ...q, source: "maya", inAmount: amount };
 }
 

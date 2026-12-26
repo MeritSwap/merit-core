@@ -3,6 +3,7 @@ export const CONFIG = {
   SITE_NAME: "MeritSwap",
   // THORName registered on THORChain (registered 2026-12-02, owned by MeritSwap's thor1fe03…ay9z8 address; 1 year, then it must be renewed).
   // Swaps are tagged "merit" with a 0% fee: the user pays nothing, the volume is attributed to MeritSwap.
+  MAYANAME: "merit",    // Same tag on Maya, always at 0% (src/lib/maya.js)
   THORNAME: "merit",
   AFFILIATE_BPS: 0,    // Extra fee charged to the user: 0 = none (MeritSwap's promise). Do not change.
   // The browser calls these paths; Vercel (vercel.json) and Vite (vite.config.js) forward them to THORChain.

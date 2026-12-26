@@ -209,13 +209,13 @@ export async function verifyDone(o, env, created = 0) {
       return a?.fillStatus === 'FILLED' ? { ok: true, usd: 0, ref: `nearlimit:${o.i}` } : null
     }
     const j = await getJson([nearStatusUrl(o)], oneClickAuth(env.NEAR_INTENTS_JWT))
-    // Not counted if the quote wasn't opened by Merit (different referral) or finished before the record
+    // Not counted if the quote wasn't opened by Merit (every quote the site opens carries this referral) or finished before the record
     const ref = j?.quoteResponse?.quoteRequest?.referral
-    if (ref != null && ref !== 'merit') return null
+    if (ref !== 'merit') return null
     if (!fresh(ts(j?.updatedAt))) return null
     const sd = j?.swapDetails || {}
     // rf: the quote carries Merit's referral, so the swap can be checked in the NEAR Intents explorer (/api/volume?source=near)
-    return j?.status === 'SUCCESS' ? { ok: true, usd: Number(sd.amountInUsd) || 0, ref: `near:${o.a}:${o.m || ''}`, tx: txs(sd.originChainTxHashes?.[0]?.hash, sd.destinationChainTxHashes?.[0]?.hash), at: ts(j.updatedAt), rf: ref === 'merit' ? 1 : 0 } : null
+    return j?.status === 'SUCCESS' ? { ok: true, usd: Number(sd.amountInUsd) || 0, ref: `near:${o.a}:${o.m || ''}`, tx: txs(sd.originChainTxHashes?.[0]?.hash, sd.destinationChainTxHashes?.[0]?.hash), at: ts(j.updatedAt), rf: 1 } : null
   }
   // Any token (Relay swap with a wallet): no deposit address, queried by the Relay request id
   // In Relay's transaction record the hash field is "txHash" (legacy format "hash")
@@ -246,21 +246,23 @@ export async function verifyDone(o, env, created = 0) {
     const j = await getJson(bases.map((b) => `${b}actions?address=${encodeURIComponent(o.d)}&type=swap&limit=10`))
     // The swap must be this record's own deposit: same asset and the same amount (wallet-free deposits carry a unique
     // reference in the last digits), not just any swap that paid the recipient address
-    const want = Math.round(Number(o.n) * 1e8)
-    const tagName = o.x && await openTagOk(env, 'thorchain', thorAppMsg(o), o.x) ? memoAffiliate(o.m) : 'merit'
-    // THORChain: the swap's memo must also name Merit's THORName as affiliate, so a swap someone else made to the same
+    // Maya counts its own coin in 1e10 units, everything else in 1e8
+    const unit = s === 'maya' && o.f.id === 'MAYA.CACAO' ? 1e10 : 1e8
+    const want = Math.round(Number(o.n) * unit)
+    const tagName = s === 'thorchain' && o.x && await openTagOk(env, 'thorchain', thorAppMsg(o), o.x) ? memoAffiliate(o.m) : 'merit'
+    // The swap's memo must also name Merit's THORName / MAYAName as affiliate, so a swap someone else made to the same
     // address for the same amount can't be claimed as Merit's (swaps whose memo had no room for the tag aren't counted)
     const a = want > 0 && (j?.actions || []).find((x) => x.status === 'success' && Number(x.date) / 1e6 >= since - 60_000 &&
-      (s !== 'thorchain' || thorTagged(x, tagName)) &&
+      thorTagged(x, tagName) &&
       x.in?.some((i) => i.coins?.some((c) => c.asset === o.f.id && Math.abs(Number(c.amount) - want) <= Math.max(2, want * 0.0005))))
     if (!a) return null
-    const usd = Number(a.metadata?.swap?.inPriceUSD) * Number(a.in?.[0]?.coins?.[0]?.amount || 0) / 1e8
+    const usd = Number(a.metadata?.swap?.inPriceUSD) * Number(a.in?.[0]?.coins?.[0]?.amount || 0) / unit
     const tx = a.in?.[0]?.txID
     const pay = a.out?.find((x) => !x.affiliate && x.txID && !/^0+$/.test(x.txID))
     // Delivery time: swap block time + number of blocks until the payout was seen × ~6 s
     const hIn = Number(a.height), hOut = Number(pay?.height)
     const at = pay && hOut >= hIn ? Math.round(Number(a.date) / 1e6 + (hOut - hIn) * 6000) : 0
-    return { ok: true, usd: Number.isFinite(usd) ? usd : 0, ref: tx ? `${s}:${tx}` : undefined, tx: txs(tx, pay?.txID), at }
+    return { ok: true, usd: Number.isFinite(usd) ? usd : 0, ref: tx ? `${s}:${tx}` : undefined, tx: txs(tx, pay?.txID), at, ...(s === 'maya' ? { rf: 1 } : {}) }
   }
   if (s === 'houdini' && o.i) {
     const key = (env.HOUDINI_API_KEY || '').trim(), secret = (env.HOUDINI_API_SECRET || '').trim()
@@ -369,7 +371,7 @@ export function deliveredAt(created, at, live, now = Date.now()) {
 // Transaction ids in the record's metadata, so the public swap record (/api/ledger) can list them without reading
 // every record: xi input, xo payout; '' when the route reported none (so the record isn't looked up again)
 export const txMeta = (tx) => ({ xi: String(tx?.in || '').slice(0, 100), xo: String(tx?.out || '').slice(0, 100) })
-// extra: small flags kept on the record and in its metadata (rf: NEAR Intents referral confirmed)
+// extra: small flags kept on the record and in its metadata (rf: Merit's NEAR Intents referral or MAYAName tag confirmed)
 export async function markDone(kv, key, rec, o, usd, ref, tx, at = 0, live = false, extra = {}) {
   const done = Date.now()
   const del = deliveredAt(rec.created, at, live, done)
@@ -383,6 +385,38 @@ export async function markDone(kv, key, rec, o, usd, ref, tx, at = 0, live = fal
   await addStats(kv, o, usd)
   await addPublic(kv, o, usd, rec.created, done, del).catch(() => {})
   return true
+}
+
+// Takes back a completed record that should never have been counted: it leaves the totals, its day and the public list.
+// The on-chain id stays claimed, so the same swap can't be counted again under another record.
+export const wronglyCounted = (m) => !!m?.done && !m.dup && m.s === 'maya' && m.rf !== 1
+const voided = new Set()
+export async function voidDone(kv, key) {
+  if (voided.has(key) || await kv.get(`void:${key}`)) return false
+  voided.add(key)
+  const rec = await kv.get(key, 'json')
+  const o = rec?.done && !rec.dup && parseTrack(rec.track)
+  if (!o) return false
+  await kv.put(`void:${key}`, '1', { expirationTtl: TTL })
+  const { done, usd: raw, at, tx, rf, ...rest } = rec
+  const usd = Number(raw) || 0, day = new Date(done).toISOString().slice(0, 10)
+  await kv.put(key, JSON.stringify({ ...rest, void: done }), { expirationTtl: TTL, metadata: swapMeta(o, { created: rec.created, void: 1 }) })
+  const [tot, d, list] = await Promise.all([kv.get('stats:total', 'json'), kv.get(`stats:d:${day}`, 'json'), kv.get('pub:recent', 'json')])
+  const s = o.s || 'thorchain', name = (a) => String(a?.symbol || a?.id || '').slice(0, 16)
+  const i = (list || []).findIndex((x) => x.s === s && x.f === name(o.f) && x.to === name(o.t) && x.usd === Math.round(usd) && Math.abs(x.t - (at || done)) < 1000)
+  await Promise.all([
+    tot && kv.put('stats:total', JSON.stringify(unbump(tot, o, usd))),
+    d && kv.put(`stats:d:${day}`, JSON.stringify(unbump(d, o, usd)), { expirationTtl: 400 * 86400 }),
+    i >= 0 && kv.put('pub:recent', JSON.stringify(list.filter((_, n) => n !== i))),
+  ])
+  return true
+}
+function unbump(st, o, usd) {
+  const s = o.s || 'thorchain', pair = `${o.f.symbol || o.f.id}>${o.t.symbol || o.t.id}`.slice(0, 40)
+  st.count = Math.max(0, st.count - 1); st.usd = Math.max(0, st.usd - usd)
+  if (st.src?.[s]) { st.src[s].count--; st.src[s].usd = Math.max(0, st.src[s].usd - usd); if (st.src[s].count <= 0) delete st.src[s] }
+  if (st.pairs?.[pair]) { st.pairs[pair]--; if (st.pairs[pair] <= 0) delete st.pairs[pair] }
+  return st
 }
 
 // Public "recent swaps" list (/transactions): no addresses, transaction ids or IPs. Only route, pair, approximate amount, duration.
@@ -428,7 +462,7 @@ export async function sweepPending(env, { force = false, max = 25, keys = null }
     }
   }
   if (checkedAt.size > 5000) checkedAt.clear()
-  const pend = keys.filter((k) => k.metadata && !k.metadata.done && now - (k.metadata.created || 0) < 3 * 86400e3)
+  const pend = keys.filter((k) => k.metadata && !k.metadata.done && !k.metadata.void && now - (k.metadata.created || 0) < 3 * 86400e3)
     .sort((a, b) => (checkedAt.get(a.name) || 0) - (checkedAt.get(b.name) || 0) || (b.metadata.created || 0) - (a.metadata.created || 0))
     .slice(0, max)
   const out = []
@@ -436,7 +470,7 @@ export async function sweepPending(env, { force = false, max = 25, keys = null }
     checkedAt.set(k.name, now)
     try {
       const rec = await env.ERRLOG.get(k.name, 'json')
-      const o = rec && !rec.done && parseTrack(rec.track)
+      const o = rec && !rec.done && !rec.void && parseTrack(rec.track)
       if (!o) return
       const v = await verifyDone(o, env, rec.created)
       if (!v?.ok) return

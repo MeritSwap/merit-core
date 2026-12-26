@@ -73,7 +73,7 @@ export async function onRequestGet({ request, env, waitUntil }) {
   const rows = [], unchecked = []
   for (const k of keys) {
     const m = k.metadata
-    if (!m || !m.done || m.dup || m.done < start || m.done >= end) continue
+    if (!m || !m.done || m.dup || (m.s === 'maya' && m.rf !== 1) || m.done < start || m.done >= end) continue
     // NEAR records finished before the referral flag was stored are checked with 1Click once, and the flag is kept
     if (m.s === 'near' && m.k !== 'limit' && m.rf == null) unchecked.push(k)
     else rows.push(row(m))

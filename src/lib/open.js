@@ -55,7 +55,7 @@ export async function prepareWalletSwap({ from, to, amount, dest, slippage, isMa
   await (isMaya ? verifyMayaAddress : verifyThorAddress)({ chain: from.chain, address: q.inbound_address, router: q.router });
   if ((q.fees?.slippage_bps || 0) > slippage) throw new Error("Price moved: impact is now above your max slippage. Lower the amount or raise max slippage.");
   const lim = withLimit(q.memo, Number(q.expected_amount_out) * (1 - slippage / 10000));
-  const memo = isMaya ? lim : fitMemo(lim, from.chain);
+  const memo = fitMemo(lim, from.chain);
   memoHasDest(memo, dest); // the memo the wallet will sign is checked again after it was rewritten
   memoAssetOk(memo, to.id, { maya: isMaya });
   return { q, memo };

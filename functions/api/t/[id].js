@@ -19,6 +19,7 @@ export async function onRequestPost({ request, params, env }) {
   const key = `t:${params.id}`
   const rec = await env.ERRLOG.get(key, 'json')
   if (!rec) return jres(404, { message: 'Not found' })
+  if (rec.void) return jres(200, { counted: false })
   if (rec.done) return jres(200, { counted: !rec.dup })
   const o = parseTrack(rec.track)
   if (!o) return jres(404, { message: 'Not found' })
