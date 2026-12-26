@@ -1,5 +1,5 @@
 // POST /api/t  { track }  →  { id }   Creates a short tracking link: meritswap.com/tx/<id>
-import { parseTrack, idFor, keyedId, swapKey, jres, limited, recordLimited, TTL, swapMeta, sweepPending } from '../../_shared/short.js'
+import { handMade, parseTrack, idFor, keyedId, swapKey, jres, limited, recordLimited, TTL, swapMeta, sweepPending } from '../../_shared/short.js'
 import { cleanSnap, independentQuotes, createReceipt, maybeClose } from '../../_shared/proof.js'
 
 // Receipt (provable best price): when a swap is first recorded, the routes the browser saw + the server's independent quotes
@@ -16,7 +16,7 @@ export async function onRequestPost({ request, env, waitUntil }) {
   let body
   try { body = await request.json() } catch { return jres(400, { message: 'Bad request' }) }
   const o = parseTrack(body?.track)
-  if (!o) return jres(400, { message: 'Invalid swap data' })
+  if (!o || handMade(swapMeta(o))) return jres(400, { message: 'Invalid swap data' })
   waitUntil?.(sweepPending(env).catch(() => {}))
   const same = (rec) => { const x = rec && parseTrack(rec.track); return !!x && swapKey(x) === swapKey(o) }
   const reply = (id, rec) => jres(200, { id, ...(rec?.proof ? { proof: rec.proof } : {}) })

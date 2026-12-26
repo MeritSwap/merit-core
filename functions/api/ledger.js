@@ -13,7 +13,7 @@
 // listed swaps. `final` is false while the day is still running. Swap records expire after 90 days, so a finished
 // day's list is also stored without expiry (led:d:<date>) and returned for older days; with none stored, the answer
 // is 410, never an empty day. Anything that keeps the day from being listed in full is an error (503), never a gap.
-import { parseTrack, verifyDone, txMeta, TTL } from '../_shared/short.js'
+import { badRecords, parseTrack, verifyDone, txMeta, TTL } from '../_shared/short.js'
 import { CHAIN, txUrl } from '../_shared/chains.js'
 
 const RETAIN_DAYS = 80
@@ -52,7 +52,7 @@ export async function onRequestGet({ request, env, waitUntil }) {
   if (!Number.isFinite(start) || start > Date.now()) return json({ message: 'Date is in the future.' }, 400)
   if (!env.ERRLOG) return json({ message: 'Swap records are not available right now.' }, 503)
   const ended = end <= Date.now(), ttl = ended ? 86400 : 600
-  const key = new Request(`${url.origin}/__cache/ledger-v4-${date}`)
+  const key = new Request(`${url.origin}/__cache/ledger-v5-${date}`)
   const hit = await caches.default.match(key)
   if (hit) return json(await hit.json(), 200, ttl)
 
@@ -73,10 +73,10 @@ export async function onRequestGet({ request, env, waitUntil }) {
   }
   if (!complete) return json({ message: 'Too many swap records to list right now. Try again later.' }, 503)
 
-  const swaps = [], older = []
+  const swaps = [], older = [], bad = badRecords(keys)
   for (const k of keys) {
     const m = k.metadata
-    if (!m || !m.done || m.dup || m.done < start || m.done >= end || !listed(m)) continue
+    if (!m || !m.done || m.dup || bad.has(k.name) || m.done < start || m.done >= end || !listed(m)) continue
     if (m.xi) swaps.push(swap(m))
     else if (m.xi == null || (m.xr || 0) < TRIES) older.push(k)
   }

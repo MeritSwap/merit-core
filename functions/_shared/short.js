@@ -34,6 +34,15 @@ export function parseTrack(str) {
   } catch { return null }
 }
 
+// A record meritswap.com itself could never make, so it is a hand-made one: an amount that isn't a plain positive number
+// ("-1e400"), or a Maya swap of CACAO or MAYA, which the site doesn't offer. Takes a record's summary (swapMeta) and is
+// used to refuse new records and to keep earlier ones out of the admin list.
+const PLAIN = /^\d{1,18}(\.\d{1,30})?(e-\d{1,2})?$/i
+export function handMade(m) {
+  if (m.n != null && m.n !== '' && (!PLAIN.test(m.n) || !(Number(m.n) > 0))) return true
+  return m.s === 'maya' && [m.f, m.t].some((x) => /^(MAYA\.)?(CACAO|MAYA)$/i.test(x || ''))
+}
+
 const b62 = (h, len) => {
   let n = 0n
   for (const b of h.slice(0, len === 16 ? 12 : 18)) n = (n << 8n) | BigInt(b)
@@ -215,7 +224,7 @@ export async function verifyDone(o, env, created = 0) {
     if (!fresh(ts(j?.updatedAt))) return null
     const sd = j?.swapDetails || {}
     // rf: the quote carries Merit's referral, so the swap can be checked in the NEAR Intents explorer (/api/volume?source=near)
-    return j?.status === 'SUCCESS' ? { ok: true, usd: Number(sd.amountInUsd) || 0, ref: `near:${o.a}:${o.m || ''}`, tx: txs(sd.originChainTxHashes?.[0]?.hash, sd.destinationChainTxHashes?.[0]?.hash), at: ts(j.updatedAt), rf: 1 } : null
+    return j?.status === 'SUCCESS' ? { ok: true, usd: Number(sd.amountInUsd) || 0, ref: `near:${canonAddr(j?.quoteResponse?.quote?.depositAddress || o.a)}:${o.m || ''}`, tx: txs(sd.originChainTxHashes?.[0]?.hash, sd.destinationChainTxHashes?.[0]?.hash), at: ts(j.updatedAt), rf: 1 } : null
   }
   // Any token (Relay swap with a wallet): no deposit address, queried by the Relay request id
   // In Relay's transaction record the hash field is "txHash" (legacy format "hash")
@@ -268,7 +277,8 @@ export async function verifyDone(o, env, created = 0) {
     const key = (env.HOUDINI_API_KEY || '').trim(), secret = (env.HOUDINI_API_SECRET || '').trim()
     if (!key || !secret) return null
     const j = await getJson([`https://api-partner.houdiniswap.com/v2/orders/${encodeURIComponent(o.i)}`], { authorization: `${key}:${secret}` })
-    return j?.displayStatus === 'SWAP_COMPLETED' ? { ok: true, usd: Number(j.inAmountUsd) || 0, ref: `houdini:${o.i}`, tx: txs(j.inTxHash || j.depositTxHash, j.outTxHash || j.payoutTxHash) } : null
+    // The id as Houdini writes it, so one order can't be counted twice under another spelling
+    return j?.displayStatus === 'SWAP_COMPLETED' && fresh(ts(j.created || j.createdAt)) ? { ok: true, usd: Number(j.inAmountUsd) || 0, ref: `houdini:${j.houdiniId || o.i}`, tx: txs(j.inTxHash || j.depositTxHash, j.outTxHash || j.payoutTxHash) } : null
   }
   if (s === 'bob' && o.i) {
     if (!(await openTagOk(env, 'bob', o.i, o.x))) return null
@@ -283,8 +293,12 @@ export async function verifyDone(o, env, created = 0) {
     const j = await getJson([`https://api.layerswap.io/api/v2/swaps/${o.i}?exclude_deposit_actions=true`], { 'X-LS-APIKEY': k })
     const sw = j?.data?.swap
     if (sw?.status !== 'completed') return null
+    // Layerswap's own record of this swap: opened through MeritSwap (its reference), not before this record, and paid
+    // to this record's recipient. Its id is used as Layerswap writes it: the same id typed in capitals is the same swap.
+    if (String(sw.id).toLowerCase() !== o.i.toLowerCase() || !/^meritswap(-|$)/.test(sw.metadata?.reference_id || '')) return null
+    if (!fresh(ts(sw.created_date)) || canonAddr(sw.destination_address) !== canonAddr(o.d)) return null
     const inp = (sw.transactions || []).find((t) => t.type === 'input'), out = (sw.transactions || []).find((t) => t.type === 'output')
-    return { ok: true, usd: Number(inp?.amount_in_usd) || 0, ref: `layerswap:${o.i}`, tx: txs(inp?.transaction_hash, out?.transaction_hash), at: ts(out?.timestamp) }
+    return { ok: true, usd: Number(inp?.amount_in_usd) || 0, ref: `layerswap:${sw.id}`, tx: txs(inp?.transaction_hash, out?.transaction_hash), at: ts(out?.timestamp) }
   }
   if (s === 'rift' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(o.i || '')) {
     if (!(await openTagOk(env, 'rift', o.i, o.x))) return null
@@ -390,6 +404,20 @@ export async function markDone(kv, key, rec, o, usd, ref, tx, at = 0, live = fal
 // Takes back a completed record that should never have been counted: it leaves the totals, its day and the public list.
 // The on-chain id stays claimed, so the same swap can't be counted again under another record.
 export const wronglyCounted = (m) => !!m?.done && !m.dup && m.s === 'maya' && m.rf !== 1
+// Names of the completed records that must not count: the ones above, and later records of a Layerswap or Houdini swap
+// that was already counted (same deposit and payout transactions). The first record stays.
+export function badRecords(keys) {
+  const bad = new Set(), first = new Map()
+  for (const { name, metadata: m } of [...keys].sort((a, b) => (a.metadata?.done || 0) - (b.metadata?.done || 0))) {
+    if (!m?.done || m.dup) continue
+    if (wronglyCounted(m)) { bad.add(name); continue }
+    if ((m.s !== 'layerswap' && m.s !== 'houdini') || !m.xi || !m.xo) continue
+    const tx = `${m.s}|${m.xi}|${m.xo}`.toLowerCase()
+    if (first.has(tx)) bad.add(name)
+    else first.set(tx, name)
+  }
+  return bad
+}
 const voided = new Set()
 export async function voidDone(kv, key) {
   if (voided.has(key) || await kv.get(`void:${key}`)) return false

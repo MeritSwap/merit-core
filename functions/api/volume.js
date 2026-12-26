@@ -11,7 +11,7 @@
 // older than the record window the stored totals are returned; if none were stored, the endpoint answers 410 instead of
 // a zero, so a rerun or backfill never replaces a real total with an empty day. Anything that keeps the day from being
 // totalled in full (no storage binding, an incomplete record list) is an error, never a zero.
-import { parseTrack, nearTagged, TTL } from '../_shared/short.js'
+import { badRecords, parseTrack, nearTagged, TTL } from '../_shared/short.js'
 import { CHAIN } from '../_shared/chains.js'
 
 const RETAIN_DAYS = 80 // swap records live 90 days from creation; days older than this may have lost some of them
@@ -43,7 +43,7 @@ export async function onRequestGet({ request, env, waitUntil }) {
   if (!Number.isFinite(start) || start > Date.now()) return json({ message: 'Date is in the future.' }, 400)
   if (!env.ERRLOG) return json({ message: 'Swap records are not available right now.' }, 503)
   const ended = end <= Date.now(), ttl = ended ? 86400 : 600
-  const key = new Request(`${url.origin}/__cache/volume-v4-${date}`)
+  const key = new Request(`${url.origin}/__cache/volume-v5-${date}`)
   const hit = await caches.default.match(key)
   if (hit) return json(pick(await hit.json(), source), 200, ttl)
 
@@ -70,10 +70,10 @@ export async function onRequestGet({ request, env, waitUntil }) {
     usd: Math.min(Math.max(Number(m.usd) || 0, 0), 5_000_000), chain: CHAIN[m.fc] || 'other',
     source: m.s === 'near' && m.rf !== 1 ? 'nearuntagged' : m.s || 'thorchain',
   })
-  const rows = [], unchecked = []
+  const rows = [], unchecked = [], bad = badRecords(keys)
   for (const k of keys) {
     const m = k.metadata
-    if (!m || !m.done || m.dup || (m.s === 'maya' && m.rf !== 1) || m.done < start || m.done >= end) continue
+    if (!m || !m.done || m.dup || bad.has(k.name) || m.done < start || m.done >= end) continue
     // NEAR records finished before the referral flag was stored are checked with 1Click once, and the flag is kept
     if (m.s === 'near' && m.k !== 'limit' && m.rf == null) unchecked.push(k)
     else rows.push(row(m))

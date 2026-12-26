@@ -3,7 +3,7 @@
 //   &status=done|open                                    completed only / not completed only
 //   &format=json                                         JSON
 // Every swap started on the site (with a tracking link) is listed; ones abandoned without a deposit show as "open / expired".
-import { parseTrack, swapMeta, sweepPending, wronglyCounted, voidDone } from '../_shared/short.js'
+import { handMade, parseTrack, swapMeta, sweepPending, badRecords, voidDone } from '../_shared/short.js'
 import { requireAdmin } from '../_shared/admin.js'
 
 const MAX_PAGES = 10          // at most 10,000 records are scanned
@@ -49,11 +49,10 @@ async function build(request, env, url) {
     return m ? { id: k.name.slice(2), ...m } : null
   }))
 
-  // Completed Maya records without Merit's tag were counted before the tag was required: take them back out, one at a
-  // time (each changes the same totals)
-  for (const k of keys.filter((k) => wronglyCounted(k.metadata)).slice(0, 20)) {
-    const r = rows.find((x) => x && x.id === k.name.slice(2))
-    await voidDone(env.ERRLOG, k.name).catch(() => false)
+  // Records that should never have been counted (badRecords) are taken back out, one at a time (each changes the same totals)
+  for (const name of [...badRecords(keys)].slice(0, 20)) {
+    const r = rows.find((x) => x && x.id === name.slice(2))
+    await voidDone(env.ERRLOG, name).catch(() => false)
     if (r) r.void = 1
   }
 
@@ -66,7 +65,7 @@ async function build(request, env, url) {
   const route = url.searchParams.get('route'), status = url.searchParams.get('status')
   const list = rows.filter(Boolean)
     .map((r) => ({ ...r, state: r.dup ? 'dup' : r.done ? 'done' : r.w ? 'sent' : r.e && r.e < now ? 'expired' : 'open' }))
-    .filter((r) => r.state !== 'dup' && !r.void) // duplicate records of the same real swap and voided ones are not shown
+    .filter((r) => r.state !== 'dup' && !r.void && !handMade(r)) // duplicates of the same real swap, voided and hand-made records are not shown
     .filter((r) => (!route || r.s === route) && (!status || (status === 'done' ? r.state === 'done' : r.state !== 'done')))
     .sort((a, b) => (b.created || 0) - (a.created || 0))
     .slice(0, 300)
